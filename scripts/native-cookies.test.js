@@ -13,7 +13,7 @@
  * (server/index.js on a scratch database).
  */
 import assert from 'node:assert/strict';
-import { spawn, spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { mkdtempSync, rmSync, readFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -41,11 +41,25 @@ const freePort = () => new Promise(res => { const s = createServer(); s.listen(0
 const skip = t => { if (!ready) { t.skip('better-sqlite3 or the app packages are missing'); return true; } return false; };
 
 // One phone run: `code` ends with done(result). Same `jar` = same phone.
-function phone(jar, code) {
+// The phone runs as its own process, awaited (never spawnSync): a blocked
+// event loop keeps fetch's idle-connection timer from running, so the next
+// request here could reuse a connection the server had already closed
+// ("other side closed").
+function runNode(args, { timeout, ...opts }) {
+  return new Promise((resolve) => {
+    const child = spawn(process.execPath, args, { ...opts, stdio: ['ignore', 'pipe', 'pipe'] });
+    let stdout = '', stderr = '';
+    child.stdout.setEncoding('utf8').on('data', (d) => { stdout += d; });
+    child.stderr.setEncoding('utf8').on('data', (d) => { stderr += d; });
+    const timer = setTimeout(() => child.kill('SIGKILL'), timeout);
+    child.on('close', () => { clearTimeout(timer); resolve({ stdout, stderr }); });
+  });
+}
+async function phone(jar, code) {
   const prelude = `const SRC = ${JSON.stringify(SRC)}; const S = process.env.NOTE_SERVER; const PW = ${JSON.stringify(PW)};
 const done = x => { console.log('RESULT ' + JSON.stringify(x ?? null)); process.exit(0); };\n`;
-  const r = spawnSync(process.execPath, ['--import', new URL('register.mjs', fixtures).href, '--input-type=module', '-e', prelude + code], {
-    cwd: root, encoding: 'utf8', timeout: 120_000,
+  const r = await runNode(['--import', new URL('register.mjs', fixtures).href, '--input-type=module', '-e', prelude + code], {
+    cwd: root, timeout: 120_000,
     env: { ...process.env, NOTE_SERVER: base, PHONE_JAR: join(dir, jar + '.cookies.json') },
   });
   const line = (r.stdout || '').split('\n').find(l => l.startsWith('RESULT '));
@@ -115,7 +129,7 @@ done({ aliceJar, jar, who: me.data.user?.username ?? null, uploaded: up.success.
 
 test("after another account signs in, the phone's native requests are answered as that account", async (t) => {
   if (skip(t)) return;
-  const r = phone('switch', SWITCH);
+  const r = await phone('switch', SWITCH);
   assert.deepEqual(r.aliceJar, ['note_token'], "the phone's sign-in leaves the server's cookie in the native jar");
   const owners = sqlite.prepare(`SELECT u.username FROM user_settings s JOIN users u ON u.id = s.user_id WHERE s.key = 'cookieCheck'`).all().map(x => x.username);
   assert.deepEqual({ who: r.who, uploaded: r.uploaded, owners }, { who: 'bob', uploaded: 1, owners: ['bob'] },
@@ -124,7 +138,7 @@ test("after another account signs in, the phone's native requests are answered a
 
 test("signing out and in forgets only NoteTrace's cookies, at the server and the app's own address", async (t) => {
   if (skip(t)) return;
-  const r = phone('jar', SWITCH);
+  const r = await phone('jar', SWITCH);
   const host = new URL(base).hostname;
   assert.deepEqual(r.jar, { [host]: { authelia_session: 'gate' }, 'app.notetrace.local': {}, 'gate.example.com': { CF_Authorization: 'gate' } },
     "no note_token anywhere; a sign-in gate's cookies stay");
@@ -134,7 +148,7 @@ test("signing out and in forgets only NoteTrace's cookies, at the server and the
 // connected to, the one in use and the last one used, and its own.
 test('the cookies go at the new, current and previous server', async (t) => {
   if (skip(t)) return;
-  const r = phone('addresses', `
+  const r = await phone('addresses', `
     const { CapacitorCookies } = await import('@capacitor/core');
     const platform = await import(SRC + 'lib/platform.js');
     const at = ['https://old.example.com', 'https://now.example.com', 'https://new.example.com', 'https://app.notetrace.local', 'https://other.example.com'];
@@ -156,18 +170,18 @@ test('the cookies go at the new, current and previous server', async (t) => {
 });
 
 test("forgetting the cookies is a no-op on the web and never throws", async () => {
-  const r = spawnSync(process.execPath, ['--input-type=module', '-e', `
+  const r = await runNode(['--input-type=module', '-e', `
     globalThis.localStorage = { getItem: () => null, setItem() {}, removeItem() {} };
     const platform = await import(${JSON.stringify(SRC + 'lib/platform.js')});
     const { CapacitorCookies } = await import('@capacitor/core');
     let calls = 0;
     CapacitorCookies.deleteCookie = async () => { calls++; };
     await platform.forgetServerCookies('https://example.com');
-    console.log('RESULT ' + JSON.stringify({ native: platform.isNative, calls }));`], { cwd: root, encoding: 'utf8' });
+    console.log('RESULT ' + JSON.stringify({ native: platform.isNative, calls }));`], { cwd: root, timeout: 120_000 });
   const line = (r.stdout || '').split('\n').find(l => l.startsWith('RESULT '));
   assert.ok(line, r.stderr);
   assert.deepEqual(JSON.parse(line.slice(7)), { native: false, calls: 0 });
-  const thrown = phone('throws', `
+  const thrown = await phone('throws', `
     const { CapacitorCookies } = await import('@capacitor/core');
     CapacitorCookies.deleteCookie = async () => { throw new Error('bridge gone'); };
     const platform = await import(SRC + 'lib/platform.js');

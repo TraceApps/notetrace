@@ -11,7 +11,7 @@
  * before a note turned Read Only is never lost.
  */
 import assert from 'node:assert/strict';
-import { spawn, spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { mkdtempSync, rmSync, readFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -64,11 +64,25 @@ async function web(user, method, path, body) {
   return t ? JSON.parse(t) : null;
 }
 // One run of the Android app's own sync and storage code (fixtures/android-sync).
-function phone(name, code) {
+// The phone runs as its own process, awaited (never spawnSync): a blocked
+// event loop keeps fetch's idle-connection timer from running, so the next
+// request here could reuse a connection the server had already closed
+// ("other side closed").
+function runNode(args, { timeout, ...opts }) {
+  return new Promise((resolve) => {
+    const child = spawn(process.execPath, args, { ...opts, stdio: ['ignore', 'pipe', 'pipe'] });
+    let stdout = '', stderr = '';
+    child.stdout.setEncoding('utf8').on('data', (d) => { stdout += d; });
+    child.stderr.setEncoding('utf8').on('data', (d) => { stderr += d; });
+    const timer = setTimeout(() => child.kill('SIGKILL'), timeout);
+    child.on('close', () => { clearTimeout(timer); resolve({ stdout, stderr }); });
+  });
+}
+async function phone(name, code) {
   const prelude = `const { open } = await import(${JSON.stringify(new URL('app.mjs', fixtures).href)}); const p = await open();\n`;
   const db = join(dir, 'phone-' + name);
-  const r = spawnSync(process.execPath, ['--import', new URL('register.mjs', fixtures).href, '--input-type=module', '-e', prelude + code], {
-    cwd: root, encoding: 'utf8', timeout: 180_000,
+  const r = await runNode(['--import', new URL('register.mjs', fixtures).href, '--input-type=module', '-e', prelude + code], {
+    cwd: root, timeout: 180_000,
     env: { ...process.env, NOTE_SERVER: S.base, PHONE_DB: db, PHONE_JAR: db + '.cookies.json', PHONE_TOKENS: JSON.stringify({ [S.base]: S.tokens }) },
   });
   const line = (r.stdout || '').split('\n').find((l) => l.startsWith('RESULT '));
@@ -128,7 +142,7 @@ test('Read Only comes down to the Android app and goes back up from it', async (
   if (skip(t)) return;
   const n = await web('bob', 'POST', '/api/notes', { title: 'Garage code', body_md: '4321' });
   await web('bob', 'PATCH', `/api/notes/${n.id}`, { read_only: true });
-  const r = phone('ro', `
+  const r = await phone('ro', `
     await p.setupSignIn('bob');
     await p.sync();
     const mine = (await p.rows()).find(x => x.server_id === ${n.id});
@@ -148,7 +162,7 @@ test('an older app\'s copy without the column applies the pull it asks for, and 
   const since = encodeURIComponent('1970-01-01 00:00:00');
   const oldPull = await web('carol', 'GET', `/api/sync/pull?since=${since}&keys=1`);
   const newPull = await web('carol', 'GET', `/api/sync/pull?since=${since}&keys=1&ro=1`);
-  const r = phone('old-copy', `
+  const r = await phone('old-copy', `
     await p.setupSignIn('carol');
     // As an older app's database: no read_only, nor the newer app's triggers on it.
     await p.db.run('DROP TRIGGER IF EXISTS et_notes_read_only', []);
@@ -168,7 +182,7 @@ test('an older app\'s copy without the column applies the pull it asks for, and 
 test('an app updated to know Read Only never turns it off: it pulls every note again first', async (t) => {
   if (skip(t)) return;
   const l = await web('alice', 'POST', '/api/notes', { kind: 'checklist', title: 'Before the update', items: [{ text: 'Passport' }] });
-  const r = phone('upgrade', `
+  const r = await phone('upgrade', `
     await p.setupSignIn('alice');
     await p.sync();
     // As the app before Read Only left its copy: no column, and pulled up to now.
@@ -180,7 +194,7 @@ test('an app updated to know Read Only never turns it off: it pulls every note a
   assert.equal(r.cursorBefore, true);
   // Meanwhile, on the web, the list is made Read Only.
   await web('alice', 'PATCH', `/api/notes/${l.id}`, { read_only: true });
-  const r2 = phone('upgrade', `
+  const r2 = await phone('upgrade', `
     // The updated app starts: its copy gains the column (0 for every note).
     await p.dbn.dbInit();
     const marker = await p.dbn.dbGetMeta('read_only_unknown');
