@@ -131,7 +131,7 @@ test('titles, previews, items and inputs follow their own text', () => {
   // The swipe background follows the finger, not the line.
   assert.match(tasks, /\.swipe-bg \{[^}]*direction: ltr;/);
   assert.match(read('../src/routes/Shopping.svelte'), /<li class="item" dir=\{textDir\(it\.name\)\}/);
-  assert.match(read('../src/components/ai/Trace.svelte'), /<div class="bubble" dir="auto">/);
+  assert.match(read('../src/components/ai/Trace.svelte'), /<div class="bubble" dir="auto"/);
   assert.match(read('../src/routes/Notes.svelte'), /<input type="search" dir="auto"/);
 });
 

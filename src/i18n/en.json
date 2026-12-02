@@ -629,6 +629,30 @@
     "action_snooze":    "Snooze 1 Hour",
     "channel_name":     "Note reminders"
   },
+  "trace_turn": {
+    "printed_only": "The model wrote out a tool step instead of running it, so nothing was done. Try again, or pick a model that supports tools in Settings > AI Assistant.",
+    "printed_some": "Left out a tool step the model wrote as text: it ran nothing.",
+    "count": "{count}",
+    "some_failed": "{count} failed",
+    "failed": "failed"
+  },
+  "trace_steps": {
+    "search_notes": "Searched your notes",
+    "read_notes": "Read notes",
+    "get_note": "Opened a note",
+    "list_labels": "Looked at your labels",
+    "list_reminders": "Looked at your reminders",
+    "create_note": "Created a note",
+    "update_note": "Changed a note",
+    "append_to_note": "Added to a note",
+    "add_checklist_items": "Added checklist items",
+    "list_tasks": "Looked at your tasks",
+    "set_due_date": "Set a due date",
+    "check_checklist_item": "Ticked a checklist item",
+    "set_reminder": "Set a reminder",
+    "set_labels": "Set labels",
+    "move_to_trash": "Moved to the trash"
+  },
   "trace_actions": {
     "title":          "Ask Trace",
     "tidy":           "Tidy Up",
