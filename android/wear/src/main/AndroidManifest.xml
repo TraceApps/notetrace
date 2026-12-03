@@ -40,6 +40,13 @@
             </intent-filter>
         </activity>
 
+        <!-- Asks to allow installs, for updating itself (WatchUpdate). -->
+        <activity
+            android:name=".AllowInstallActivity"
+            android:exported="false"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.DeviceDefault" />
+
         <!-- The count on the watch face itself. -->
         <service
             android:name=".ListComplicationService"

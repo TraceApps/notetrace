@@ -3,4 +3,6 @@
     <string name="app_name">NoteTrace</string>
     <string name="tile_description">What is left to buy and what is due</string>
     <string name="complication_label">NoteTrace count</string>
+    <string name="allow_updates_title">Allow Updates</string>
+    <string name="allow_updates_text">NoteTrace updates itself from GitHub, and your watch needs to allow that once. On the next screen, tap Install unknown apps, then OK.</string>
 </resources>
