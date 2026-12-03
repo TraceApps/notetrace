@@ -22,6 +22,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ### Security
 
 - **Someone a note is shared with can't rewrite links in your other notes** (an access audit after [cooktrace#110](https://github.com/TraceApps/cooktrace/issues/110)). When someone you share a note with renames it, links to it change only in your notes they can edit too; before, they could have any link text rewritten across all your notes, ones never shared with them included.
+- **cross-spawn** 7.1.2 closes [GHSA-ghv9-86vm-4v8m](https://github.com/advisories/GHSA-ghv9-86vm-4v8m). It only affects Windows, and only the MCP library brings it in, so NoteTrace in Docker was never exposed.
 
 ---
 
