@@ -113,6 +113,58 @@
     "ink": "Tinta",
     "fit": "Ajustar anchura",
     "delete_selection": "Borrar",
-    "deselect": "Deseleccionar"
+    "deselect": "Deseleccionar",
+    "load_failed": "No se pudo abrir el dibujo: {error}",
+    "save_failed": "No se pudo guardar el dibujo: {error}"
+  },
+  "files": {
+    "title": "Ficheros",
+    "attach": "Adjuntar fichero",
+    "open": "Abrir",
+    "open_with": "Abrir con",
+    "download": "Descargar",
+    "remove": "Borrar",
+    "uploading": "Enviando.…",
+    "reading": "Leyendo…",
+    "upload_failed": "No se pudo insertar {name}: {error}",
+    "open_failed": "No se pudo abrir el fichero: {error}",
+    "undo_removed": "Fichero borrado",
+    "page": "Página {n}",
+    "previous": "Fichero anterior",
+    "next": "Fichero siguiente",
+    "preview_failed": "Este fichero no se pudo mostrar.  Descargalo para poderlo ver."
+  },
+  "print": {
+    "recording": "Grabación",
+    "files": "Ficheros"
+  },
+  "templates": {
+    "title": "Plantillas",
+    "save_as": "Guardar como plantilla",
+    "save_title": "Guardar como plantilla",
+    "text": "Nota de texto",
+    "delete": "Borrar",
+    "deleted": "Plantilla borrada",
+    "empty": "Sin plantillas.  Abre una nota y escoge Guardar como plantilla desde el menú",
+    "rename": "Renombrar",
+    "rename_title": "Renombrar plantilla"
+  },
+  "widget": {
+    "all_done": "Todo hecho",
+    "drawing": "Dibujo",
+    "voice_note": "Nota de voz",
+    "image": "Imagen",
+    "file": "Fichero"
+  },
+  "offline": {
+    "offline": "Offline. Ediciones se guardan aquí.",
+    "retry": "Sinc ahora",
+    "needs_connection": "Estás offline.  Se necesita una conexión."
+  },
+  "shopping": {
+    "refresh": "Refrescar",
+    "open_cooktrace": "Abrir en CookTrace",
+    "no_aisle": "Otro",
+    "add": "Insertar"
   }
 }
