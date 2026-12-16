@@ -210,6 +210,86 @@
     "next": "Siguiente nota",
     "previous": "Nota anterior",
     "open": "Abrir la nota",
-    "select": "Selecciona la nota"
+    "select": "Selecciona la nota",
+    "pin": "(Des)fijar",
+    "archive": "Archivo",
+    "trash": "Mover a papelera",
+    "select_all": "Seleccionar todo",
+    "clear": "Borrar selección",
+    "go_notes": "Notas",
+    "go_reminders": "Recordatorios",
+    "go_archive": "Archivo",
+    "go_trash": "Papelera",
+    "go_settings": "Configuración",
+    "done": "Hecho",
+    "close": "Cerrar la nota",
+    "slash": "Insertar una lista, encabezado y más",
+    "link": "Enlazar a una nota",
+    "group_tasks": "En tareas",
+    "task_next": "Próxima tarea",
+    "task_previous": "Tarea anterior",
+    "task_add": "Insertar una tarea",
+    "task_edit": "Editar la tarea",
+    "task_due": "Fecha final y repetir",
+    "task_move": "Mover a otra lista",
+    "task_open": "Abrir su lista",
+    "task_delete": "Borrar la tarea"
+  },
+  "select": {
+    "select": "Seleccionar nota",
+    "deselect": "Deseleccionar nota",
+    "toolbar": "Nodos seleccionados",
+    "clear": "Borrar selección",
+    "all": "Seleccionar todo",
+    "count": "{count} seleccionados"
+  },
+  "filters": {
+    "lists": "Listas",
+    "text": "Texto",
+    "images": "Imágenes",
+    "voice": "Voz",
+    "files": "Ficheros",
+    "reminders": "Recordatorios",
+    "shared": "Compartido",
+    "links": "Enlaces",
+    "clear": "Borrar filtros",
+    "clear_group": "Borrar",
+    "type": "Tipo",
+    "color": "Color",
+    "label": "Etiqueta",
+    "more": "{first} +{n}"
+  },
+  "sidebar": {
+    "collapse": "Colapsar barra lateral",
+    "expand": "Expandir barra lateral",
+    "show_labels": "Mostrar etiquetas",
+    "hide_labels": "Ocultar etiquetas",
+    "expand_label": "Mostrar etiquetas anidadas",
+    "collapse_label": "Ocultar etiquetas anidadas",
+    "synced": "Sincronizado {when}",
+    "syncing": "Sincronizando…",
+    "offline": "Offline",
+    "not_synced": "Todavía no sincronizado"
+  },
+  "sync": {
+    "retry": "Reintentar",
+    "retrying": "Reintentando…",
+    "untitled": "Nota sin nombre",
+    "connection": {
+      "server_fallback": "servidor",
+      "no_network_title": "Sin conexión",
+      "cant_reach_title": "{host} inalcanzable",
+      "reconnect": "Reconectarse a internet"
+    }
+  },
+  "routes": {
+    "trash": {
+      "title": "Papelera",
+      "empty_title": "Papelera vacía",
+      "empty_body": "Notas borradas están aquí durante 30 días antes de ser eliminadas"
+    },
+    "shared": {
+      "title": "Compartido conmigo"
+    }
   }
 }
