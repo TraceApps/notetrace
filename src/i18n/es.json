@@ -132,11 +132,17 @@
     "page": "Página {n}",
     "previous": "Fichero anterior",
     "next": "Fichero siguiente",
-    "preview_failed": "Este fichero no se pudo mostrar.  Descargalo para poderlo ver."
+    "preview_failed": "Este fichero no se pudo mostrar.  Descargalo para poderlo ver.",
+    "no_preview": "{type} fichero no se pueden mostrar aquí, pero se pueden abrir con otra app.",
+    "text_truncated": "Mostrando el comienzo de un fichero gordo."
   },
   "print": {
     "recording": "Grabación",
-    "files": "Ficheros"
+    "files": "Ficheros",
+    "print": "Imprimir o guardar como PDF",
+    "failed": "No se pudo abrir impresión",
+    "edited": "Editado {when}",
+    "voice_notes": "Notas de voz"
   },
   "templates": {
     "title": "Plantillas",
@@ -279,7 +285,8 @@
       "server_fallback": "servidor",
       "no_network_title": "Sin conexión",
       "cant_reach_title": "{host} inalcanzable",
-      "reconnect": "Reconectarse a internet"
+      "reconnect": "Reconectarse a internet",
+      "server_error": "El servidor ha devuelto HTTP {status}. Reintenta más tarde"
     }
   },
   "routes": {
@@ -289,7 +296,32 @@
       "empty_body": "Notas borradas están aquí durante 30 días antes de ser eliminadas"
     },
     "shared": {
-      "title": "Compartido conmigo"
+      "title": "Compartido conmigo",
+      "empty_title": "Nada compartido contigo"
+    },
+    "pantry": {
+      "add_item": "Insertar elemento"
+    },
+    "recipes": {
+      "new_recipe": "Nueva receta"
+    },
+    "label": {
+      "empty_title": "Sin notas con esta etiqueta"
+    },
+    "archive": {
+      "title": "Archivo",
+      "empty_title": "Nada archivado",
+      "empty_body": "Archivar notas para que no interfieran sin necesidad de borrarlas"
+    },
+    "reminders": {
+      "title": "Recordatorios",
+      "empty_title": "Sin recordatorios",
+      "empty_body": "Establecer recordatorios  en una nota y se mostrará aqui."
+    },
+    "notes": {
+      "title": "Notas",
+      "empty_title": "No hay notas",
+      "empty_body": "Notas que crees se mostrarán aquí."
     }
   }
 }
