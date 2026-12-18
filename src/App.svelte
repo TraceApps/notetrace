@@ -229,8 +229,12 @@
   };
 
   // Hide bottom nav + sidebar on full-screen detail/editor pages.
+  // The pages someone opens signed out, from an email or a link (Forgot
+  // Password, Reset Password, Accept Invite): they skip the sign-in screen,
+  // and like it they show no app menus (nutritrace#368).
+  const AUTH_BYPASS = ['/forgot-password', '/reset-password', '/accept-invite'];
   const NAV_HIDDEN = ['/wizard', '/profile'];
-  $: showNav       = !NAV_HIDDEN.some(p => $location.startsWith(p));
+  $: showNav       = !NAV_HIDDEN.some(p => $location.startsWith(p)) && !AUTH_BYPASS.includes($location);
 
   $: _viewportW = $viewport.width;
   // Auto navigation fits the screen: a phone gets the tab bar and the ☰ menu;
@@ -726,7 +730,6 @@
     } catch { /* defaults stay: Trace waits for a key in Settings */ }
   }
 
-  const AUTH_BYPASS = ['/forgot-password', '/reset-password', '/accept-invite'];
   // The web app learns who is signed in from the server. Until it knows,
   // nothing renders: the app used to load first and fire its requests
   // signed out, before the sign-in screen replaced it. Android starts from
