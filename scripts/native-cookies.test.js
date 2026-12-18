@@ -197,7 +197,8 @@ test('sign-in, Connect, Disconnect, sign-out and a lost session all forget the c
   assert.ok(calls('../src/routes/Login.svelte') >= 2, 'password and biometric sign-in');
   assert.ok(calls('../src/routes/NativeSetup.svelte') >= 2, 'first-run password and SSO sign-in');
   assert.ok(calls('../src/App.svelte') >= 1, 'SSO sign-in coming back to the app');
-  assert.ok(calls('../src/components/settings/SettingsServerConnection.svelte') >= 3, 'Connect, cancel and Disconnect');
+  assert.ok(calls('../src/components/settings/SettingsServerConnection.svelte') >= 2, 'Connect and cancel');
+  assert.ok(calls('../src/lib/server-signin.js') >= 1, 'Disconnect and "Use a different server" (leaveServer, #48)');
   assert.ok(calls('../src/components/settings/SettingsUserManagement.svelte') >= 1, 'turning user management off signs out');
   assert.ok(calls('../src/stores/auth.js') >= 2, 'sign-out and a session the server no longer knows');
   assert.ok(calls('../src/lib/sync.js') >= 1, 'a sync answered 401');

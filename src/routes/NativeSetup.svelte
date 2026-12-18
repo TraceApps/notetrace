@@ -7,7 +7,7 @@
   import { serverAddressCheck, confirmPlainHttp } from '../lib/plain-http.js';
   import { askPlainHttp } from '../stores/plainHttp.js';
   import TwoStepChallenge from '../components/two-step/TwoStepChallenge.svelte';
-  import { checkHealth, discoverSignIn, passwordSignIn, ssoSignInUrl } from '../lib/server-signin.js';
+  import { checkHealth, checkPagesCanRead, discoverSignIn, passwordSignIn, ssoSignInUrl } from '../lib/server-signin.js';
 
   // State machine:
   //   'choose'      → pick local vs server
@@ -27,6 +27,7 @@
   let providers = [];            // OIDC providers array from /api/auth/status
   let passwordLoginEnabled = true;
   let optionsError = '';         // why the sign-in options couldn't be read (shown with Retry)
+  let corsProblem = '';          // the app's pages can't read this server (#48), shown under the address
   let username = '';
   let password = '';
   let showPw = false;
@@ -65,15 +66,20 @@
       confirmPlainHttp(url);
     }
     connecting = true;
+    corsProblem = '';
     try {
       const healthRes = await NativeHttp.get({ url: `${url}/api/health` });
       if (healthNeedsSetup(healthRes)) { showError($_('native_setup_ct.toast.server_needs_setup')); return; }
       checkHealth(healthRes); // a sign-in proxy's web page isn't the server (#36)
+      // The app's pages read the server too, after sign-in: a proxy that
+      // strips CORS is said here, before anyone signs in (#48).
+      await checkPagesCanRead(url);
       validatedUrl = url;
       await loadSignInOptions();
       step = 'server-auth';
     } catch (e) {
-      showError(explainConnectError(e, url, $_));
+      if (e?.cors) corsProblem = e.message;
+      else showError(explainConnectError(e, url, $_));
     } finally {
       connecting = false;
     }
@@ -168,6 +174,7 @@
 
   function backToChoose() {
     step = 'choose';
+    corsProblem = '';
     serverUrl = '';
     validatedUrl = '';
     providers = [];
@@ -227,6 +234,7 @@
             type="url"
             placeholder="https://notetrace.example.com"
             bind:value={serverUrl}
+            on:input={() => corsProblem = ''}
             autocapitalize="off"
             autocorrect="off"
           />
@@ -235,6 +243,13 @@
             will be shown based on what your server supports.
           </p>
         </div>
+
+        {#if corsProblem}
+          <div class="no-auth-warning" role="alert">
+            <span class="material-symbols-rounded">warning</span>
+            <div>{corsProblem}</div>
+          </div>
+        {/if}
 
         <div class="setup-form-actions">
           <button class="btn btn-ghost" on:click={backToChoose} disabled={connecting}>

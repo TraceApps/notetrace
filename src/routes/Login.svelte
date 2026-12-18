@@ -11,7 +11,8 @@
   import { apiUrl, isNative, getServerUrl, setAuthToken, forgetServerCookies, resolveAssetUrl, iconUrl } from '../lib/platform.js';
 
   import { get } from 'svelte/store';
-  import { responseJson, discoverSignIn, webPageError, serverErrorFor, signInProblemKey } from '../lib/server-signin.js';
+  import { responseJson, discoverSignIn, webPageError, serverErrorFor, signInProblemKey, checkPagesCanRead, leaveServer } from '../lib/server-signin.js';
+  import { confirmDialog } from '../stores/confirmDialog.js';
   import { twoStepChallenge } from '../lib/two-step.js';
   import TwoStepChallenge from '../components/two-step/TwoStepChallenge.svelte';
 
@@ -125,6 +126,9 @@
         passwordLoginEnabled = data.oidc.enable_email_password_login !== false;
       }
       optionsError = '';
+      // The app's pages read the server after sign-in: a proxy that strips
+      // CORS would send a right password straight back here (#48).
+      if (isNative) await checkPagesCanRead(getServerUrl());
     } catch (e) {
       console.warn('[login] sign-in options:', e?.status || e?.message);
       optionsError = signInProblemKey(e, { native: isNative });
@@ -300,6 +304,22 @@
   }
 
   function onKey(e) { if (e.key === 'Enter') login(); }
+
+  // The app is tied to this server until it's left (#48): the same as
+  // Disconnect in Settings > Server Connection, reachable without signing in.
+  let leaving = false;
+  async function useOtherServer() {
+    const ok = await confirmDialog({
+      title: $_('login.other_server.title'),
+      message: $_('login.other_server.message'),
+      confirmText: $_('login.other_server.confirm'),
+      dangerous: true,
+    });
+    if (!ok) return;
+    leaving = true;
+    await leaveServer();
+    window.location.reload();
+  }
 </script>
 
 <svelte:window on:online={_backOnline} />
@@ -386,6 +406,10 @@
         </div>
       {:else if !oidcProviders.length}
         <p class="text-3 text-sm" style="text-align:center">{$_('login.no_signin_methods')}</p>
+      {/if}
+
+      {#if isNative && getServerUrl()}
+        <button class="recovery-toggle" type="button" on:click={useOtherServer} disabled={leaving}>{$_('login.other_server.action')}</button>
       {/if}
 
       <!-- Locked out recovery -->

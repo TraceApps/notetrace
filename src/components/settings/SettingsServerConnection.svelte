@@ -33,8 +33,8 @@
   import { relativeTime } from '../../lib/relative-time.js';
   import { logout } from '../../stores/auth.js';
   import {
-    checkHealth, discoverSignIn, passwordSignIn, accountFor, ssoSignInUrl, createSignInOptions,
-    rememberSsoConnect, forgetSsoConnect, ssoConnectResult, keepSsoLogoutHint,
+    checkHealth, checkPagesCanRead, discoverSignIn, passwordSignIn, accountFor, ssoSignInUrl, createSignInOptions,
+    rememberSsoConnect, forgetSsoConnect, ssoConnectResult, keepSsoLogoutHint, leaveServer,
   } from '../../lib/server-signin.js';
 
   // Local form state.
@@ -56,9 +56,15 @@
   // Nothing is sent to a plain-http address before its warning
   // (TraceApps/nutritrace#194): while typing it isn't looked up.
   const _lookupAllowed = (url) => !isNative || ['https', 'confirmed'].includes(serverAddressCheck(url));
-  const signInOptions = createSignInOptions({
-    discover: (url) => _lookupAllowed(url) ? discoverSignIn(url) : Promise.reject(new Error('not asked yet')),
-  });
+  // The app's pages must read the server too (#48): a proxy that strips
+  // CORS is said with the options, before anyone signs in.
+  async function _discover(url) {
+    if (!_lookupAllowed(url)) throw new Error('not asked yet');
+    const found = await discoverSignIn(url);
+    await checkPagesCanRead(url);
+    return found;
+  }
+  const signInOptions = createSignInOptions({ discover: _discover });
   onDestroy(() => signInOptions.stop());
   let providers = [], passwordLoginEnabled = true, optionsState = '', optionsError = '', optionsFor = '';
   $: ({ state: optionsState, providers, passwordLoginEnabled, error: optionsError, url: optionsFor } = $signInOptions);
@@ -141,6 +147,7 @@
     const health = await NativeHttp.get({ url: `${url}/api/health` });
     if (healthNeedsSetup(health)) { showError($_('native_setup_ct.toast.server_needs_setup')); return false; }
     checkHealth(health); // a sign-in proxy's web page isn't the server (#36)
+    await checkPagesCanRead(url); // a proxy that strips CORS (#48)
     return true;
   }
 
@@ -418,15 +425,8 @@
       dangerous: true,
     });
     if (!ok) return;
-    // What's on the phone is its own from now on (lib/local-account.js).
-    try {
-      const { setLocalOwner } = await import('../../lib/local-account.js');
-      await setLocalOwner();
-    } catch { await forgetServerCookies(); }
-    setServerUrl(null);
-    setAuthToken(null);
-    keepSsoLogoutHint(null); // this server's SSO session isn't the next one's
-    setNativeMode('local');
+    // What's on the phone is its own from now on (lib/server-signin.js).
+    await leaveServer();
     showSuccess($_('settings_server_conn.toast.disconnected_reloading'));
     setTimeout(() => window.location.reload(), 300);
   }

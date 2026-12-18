@@ -223,8 +223,11 @@ test('an SSO session hint never goes to another server: a password connect and D
   const src = read('../src/components/settings/SettingsServerConnection.svelte');
   assert.match(src, /const body = await passwordSignIn\(url, username\.trim\(\), password\);\n\s*_pendingLogoutHint = null;/);
   assert.match(src, /keepSsoLogoutHint\(_pendingLogoutHint\);\n\s*setServerUrl\(_pendingServerUrl\);/);
+  // Disconnect (and the sign-in page's "Use a different server", #48) leave through leaveServer().
   const disconnect = src.slice(src.indexOf('async function disconnect'), src.indexOf('</script>'));
-  assert.match(disconnect, /keepSsoLogoutHint\(null\);/);
+  assert.match(disconnect, /await leaveServer\(\);/);
+  const lib = read('../src/lib/server-signin.js');
+  assert.match(lib.slice(lib.indexOf('export async function leaveServer')), /keepSsoLogoutHint\(null\);/);
 });
 
 test('first run: a web page fails the server check, and unreadable sign-in options are said with Retry', () => {
