@@ -164,8 +164,9 @@
   },
   "offline": {
     "offline": "Offline. Ediciones se guardan aquí.",
-    "retry": "Sinc ahora",
-    "needs_connection": "Estás offline.  Se necesita una conexión."
+    "retry": "Sincr. ahora",
+    "needs_connection": "Estás offline.  Se necesita una conexión.",
+    "synced": "Sincronizadas ediciones"
   },
   "shopping": {
     "refresh": "Refrescar",
@@ -178,7 +179,8 @@
     "link": "Configurar CookTrace",
     "add_placeholder": "Añadir a la lista de compra",
     "all_done": "Todo está deseleccionado",
-    "from_recipe": "Desde {name}"
+    "from_recipe": "Desde {name}",
+    "title": "Lista de compras"
   },
   "slash": {
     "highlight": "Destacar",
