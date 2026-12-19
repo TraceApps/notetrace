@@ -5,6 +5,7 @@
  */
 import { NoteApi } from './api.js';
 import { apiUrl, isNative, getServerUrl } from './platform.js';
+import { serverMediaUrl } from './server-media.js';
 export { firstNoteUrl } from '../../server/lib/link-preview-core.js';
 
 export const linkPreviewsAvailable = !isNative || !!getServerUrl();
@@ -22,5 +23,6 @@ export function getLinkPreview(url) {
   return _cache.get(url);
 }
 
-export const previewImageUrl = (url) => apiUrl(`/api/link-preview/image?url=${encodeURIComponent(url)}`);
-export const previewIconUrl = (url) => apiUrl(`/api/link-preview/icon?url=${encodeURIComponent(url)}`);
+// Shown in <img>: a plain-HTTP server's go through the app (lib/server-media.js).
+export const previewImageUrl = (url) => serverMediaUrl(apiUrl(`/api/link-preview/image?url=${encodeURIComponent(url)}`));
+export const previewIconUrl = (url) => serverMediaUrl(apiUrl(`/api/link-preview/icon?url=${encodeURIComponent(url)}`));

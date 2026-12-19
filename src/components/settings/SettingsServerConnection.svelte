@@ -24,6 +24,7 @@
   import { showError, showSuccess } from '../../stores/toast.js';
   import { NativeHttp } from '../../lib/native-http.js';
   import { serverAddressCheck, confirmPlainHttp } from '../../lib/plain-http.js';
+  import { serverMediaUrl } from '../../lib/server-media.js';
   import { classifyServerAddress } from '../../lib/local-address.js';
   import { askPlainHttp } from '../../stores/plainHttp.js';
   import TwoStepChallenge from '../two-step/TwoStepChallenge.svelte';
@@ -509,7 +510,7 @@
             {#each providers as p (p.id)}
               <button class="btn btn-secondary sso-btn" type="button" on:click={() => connectWithSso(p.id)} disabled={busy}>
                 {#if p.logo_url}
-                  <img src={/^https?:/i.test(p.logo_url) ? p.logo_url : optionsFor + p.logo_url} alt="" class="sso-logo" on:error={(e) => e.currentTarget.style.display = 'none'} />
+                  <img src={serverMediaUrl(/^https?:/i.test(p.logo_url) ? p.logo_url : optionsFor + p.logo_url)} alt="" class="sso-logo" on:error={(e) => e.currentTarget.style.display = 'none'} />
                 {:else}
                   <span class="material-symbols-rounded">login</span>
                 {/if}

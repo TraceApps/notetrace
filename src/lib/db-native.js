@@ -17,6 +17,7 @@
  */
 
 import { CapacitorSQLite, SQLiteConnection } from '@capacitor-community/sqlite';
+import { scrubDatabaseValues } from './server-media.js';
 import { isNative } from './platform.js';
 import { rowBase } from './field-sync.js';
 import { SYNC_FIELDS, SYNC_JSON } from '../../server/lib/sync-fields.js';
@@ -233,6 +234,9 @@ export async function getDb() {
     await _closeAny();
     const conn = await sqlite.createConnection(DB_NAME, false, 'no-encryption', DB_VERSION, false);
     await conn.open();
+    // What's kept is the server's address, never the app's own media path
+    // (lib/server-media.js).
+    scrubDatabaseValues(conn);
     await conn.execute(SCHEMA);
     _db = conn;
     return _db;

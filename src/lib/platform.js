@@ -9,6 +9,7 @@ import { Capacitor, CapacitorCookies } from '@capacitor/core';
 import { get } from 'svelte/store';
 import { _ } from 'svelte-i18n';
 import { classifyServerAddress } from './local-address.js';
+import { serverMediaUrl, serverMediaSource } from './server-media.js';
 
 /**
  * True when running inside the Capacitor native shell (Android / iOS).
@@ -218,8 +219,15 @@ export function iconUrl(path) {
 // APK and doesn't need further path resolution.
 const _webviewOrigin = typeof window !== 'undefined' ? window.location.origin : '';
 
+// Files the app ships under these paths (public/), used as they are in the
+// Android app rather than fetched from the server.
+const BUNDLED_ASSET_PREFIXES = ['/icons/', '/fonts/'];
+
 export function resolveAssetUrl(path) {
   if (!path) return path;
+  // Resolved once already: start again from the server's address, so the
+  // offline copy is found when there is one (lib/server-media.js).
+  if (isNative) path = serverMediaSource(path);
   if (path.startsWith('data:')) return path;
   if (_webviewOrigin && path.startsWith(_webviewOrigin)) return path;
   // Local-mode images live as file:// URIs in Capacitor's Data dir.
@@ -245,6 +253,9 @@ export function resolveAssetUrl(path) {
     }
   }
   if (isNative) {
+    // The app's own icons ship inside it: no server needed, and no waiting
+    // on one that's slow or plain HTTP.
+    if (BUNDLED_ASSET_PREFIXES.some(p => path.startsWith(p))) return path;
     // Always check local image cache first (fastest, works offline + disconnected)
     if (_imageMap[path]) return _imageMap[path];
     const url = getServerUrl() || localStorage.getItem('note:lastServerUrl') || '';
@@ -262,9 +273,10 @@ export function resolveAssetUrl(path) {
     // hero images and NT federation pantry photos. The proxy is still
     // available; it just shouldn't be the default rendering path.
     if (path.startsWith('https://')) return path;
-    // Server-hosted images
-    if (url && !path.startsWith('http')) return url + path;
-    if (path.startsWith('http')) return path;
+    // Server-hosted images. A plain-HTTP server's go through the app's own
+    // origin (lib/server-media.js).
+    if (url && !path.startsWith('http')) return serverMediaUrl(url + path);
+    if (path.startsWith('http')) return serverMediaUrl(path);
   }
   // PWA: prefix server-relative paths with base path so they resolve under
   // the configured subpath instead of the document root.
