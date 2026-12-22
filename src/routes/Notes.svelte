@@ -48,6 +48,9 @@
   import { growOnScroll } from '../lib/grow-on-scroll.js';
   import { searchTerms } from '../lib/highlight.js';
   import { portal } from '../lib/portal.js';
+  import { pastedImage } from '../lib/paste-image.js';
+  import { pasteIsForPage } from '../lib/paste-target.js';
+  import { isImageFile } from '../lib/note-images.js';
   import { dialogFocus } from '../lib/dialog-focus.js';
   import { itemAfterPatch } from '../../server/lib/task-rules.js';
   import { todayStr } from '../lib/due-dates.js';
@@ -788,6 +791,17 @@
   }
   onMount(() => window.addEventListener('keydown', onSelectKey));
   onDestroy(() => window.removeEventListener('keydown', onSelectKey));
+
+  // A picture pasted with no note open starts a note with it, like New Note
+  // with Image (#49). An open note, Trace and text fields take their own pastes
+  // (NoteEditor.svelte onStrayPaste).
+  function onPagePaste(e) {
+    if (!canCapture || editing || pane || !pasteIsForPage(e) || !pastedImage(e.clipboardData)) return;
+    e.preventDefault();
+    newNoteWithImages([...e.clipboardData.files].filter(isImageFile));
+  }
+  onMount(() => window.addEventListener('paste', onPagePaste));
+  onDestroy(() => window.removeEventListener('paste', onPagePaste));
 
   $: allPinned = selectedNotes.length > 0 && selectedNotes.every(n => n.pinned);
   $: editableSel = selectedNotes.filter(canEdit);

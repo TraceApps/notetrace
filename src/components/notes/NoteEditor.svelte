@@ -59,6 +59,7 @@
   import AttachmentGrid from './AttachmentGrid.svelte';
   import ImageViewer from './ImageViewer.svelte';
   import { uploadNoteImages, isImageFile } from '../../lib/note-images.js';
+  import { pasteIsForPage } from '../../lib/paste-target.js';
   import { isAudioFile, prepareAudioFile } from '../../lib/voice-files.js';
   import { pendingVoice, queueVoiceNote, flushPendingVoice, discardPendingVoice, hasPendingFor } from '../../lib/pending-voice.js';
   import { sharingAvailable } from '../../lib/note-sharing.js';
@@ -762,6 +763,14 @@
     e.preventDefault();
     addFiles(files);
   }
+  // Opening a note leaves focus on its card, so a paste right away lands on
+  // the page: it belongs to the open note (#49). Not to one already closing,
+  // or a draft from a link that waits for Keep.
+  let panelEl;
+  function onStrayPaste(e) {
+    if (closing || closer.leaving || linkDraft || !pasteIsForPage(e, panelEl)) return;
+    onPaste(e);
+  }
   function onDragOver(e) {
     if (contentLocked || ![...(e.dataTransfer?.types || [])].includes('Files')) return;
     e.preventDefault();
@@ -1189,6 +1198,7 @@
     loadLinks();
     loadCooktraceLink();
     window.addEventListener('keydown', onKey);
+    window.addEventListener('paste', onStrayPaste);
     window.addEventListener('note:voice-uploaded', onVoiceUploaded);
     window.addEventListener('resize', onResize);
     window.visualViewport?.addEventListener('resize', onViewport);
@@ -1205,6 +1215,7 @@
   });
   onDestroy(() => {
     window.removeEventListener('keydown', onKey);
+    window.removeEventListener('paste', onStrayPaste);
     window.removeEventListener('note:voice-uploaded', onVoiceUploaded);
     window.removeEventListener('resize', onResize);
     window.visualViewport?.removeEventListener('resize', onViewport);
@@ -1247,7 +1258,7 @@
      first node, closing the editor left its other top-level nodes behind. -->
 <div class="editor-host">
 <div use:portal={!inline} class="editor-backdrop" class:inline use:backdropClick={() => { if (!inline) close(); }} transition:fade|global={{ duration: $disableAnimations || inline ? 0 : 160 }}>
-  <div class="editor-panel" class:inline class:narrow class:compact-bar={compactBar} bind:clientWidth={panelW} class:kb-open={narrow && kb > 0} class:drag-over={dragOver} style="{noteColorStyle(color)} --kb:{narrow ? kb : 0}px"
+  <div bind:this={panelEl} class="editor-panel" class:inline class:narrow class:compact-bar={compactBar} bind:clientWidth={panelW} class:kb-open={narrow && kb > 0} class:drag-over={dragOver} style="{noteColorStyle(color)} --kb:{narrow ? kb : 0}px"
     on:paste={onPaste} on:dragover={onDragOver} on:dragleave={() => dragOver = false} on:drop={onDrop}
     role={inline ? 'region' : 'dialog'} aria-modal={inline ? undefined : 'true'} aria-label={title || $_('notes.untitled')}
     tabindex="-1" use:dialogFocus={{ disabled: inline, autofocus: false }}

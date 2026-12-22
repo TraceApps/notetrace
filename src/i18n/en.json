@@ -245,6 +245,7 @@
     "new_note":        "New note",
     "new_list":        "New list",
     "new_voice":       "New voice note",
+    "new_from_image":  "New note from a copied image",
     "search":          "Search",
     "search_anywhere": "Search from anywhere",
     "next":            "Next note",
