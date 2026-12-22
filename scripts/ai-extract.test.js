@@ -64,6 +64,9 @@ test('image text sends a vision message and treats NONE as no text', async () =>
     assert.equal(p.seen[0].accept, 'application/json');
     reply = 'NONE';
     assert.equal(await readImageText(cfg, { base64: 'AAAA', mime: 'image/png' }), '');
+    // A reply made of content blocks: the text, not the thinking (nutritrace#372).
+    reply = [{ type: 'thinking', thinking: [{ type: 'text', text: 'A receipt.' }] }, { type: 'text', text: 'Total: $12' }];
+    assert.equal(await readImageText(cfg, { base64: 'AAAA', mime: 'image/png' }), 'Total: $12');
   } finally {
     p.close();
   }

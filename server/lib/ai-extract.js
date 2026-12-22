@@ -13,6 +13,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { TIMED_TRANSCRIBE_PROMPT, parseTimedText, fromVerboseJson, mergePieces, whisperStyle, transcribeLimitBytes, chunkSeconds } from './transcript.js';
 import { splitAudio, probeDurationMs } from './audio-tools.js';
+import { contentText } from './trace-reply.js';
 
 export const TRANSCRIBE_PROMPT = 'Transcribe this audio exactly, in its own language. Reply with only the transcript. If there is no speech, reply NONE.';
 export const IMAGE_TEXT_PROMPT = 'Read all the text in this image, in reading order, keeping line breaks. Reply with only the text. If there is no readable text, reply NONE.';
@@ -131,5 +132,5 @@ export async function readImageText(cfg, { base64, mime }) {
     }),
   });
   const data = await _json(res, 'Reading the image');
-  return cleanExtracted(data.choices?.[0]?.message?.content || '');
+  return cleanExtracted(contentText(data.choices?.[0]?.message?.content));
 }

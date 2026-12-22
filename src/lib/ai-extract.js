@@ -15,6 +15,7 @@ import { traceReady } from './trace-run.js';
 import { apiUrl, isNative, getServerUrl, getAuthToken, resolveAssetUrl } from './platform.js';
 import { AI_DEFAULT_MODELS, modelFor, fetchProvider } from './aiChat.js';
 import { openAIBase } from './openai-chat-params.js';
+import { contentText } from './trace-reply.js';
 import { TIMED_TRANSCRIBE_PROMPT, parseTimedText, fromVerboseJson, mergePieces, whisperStyle, transcribeLimitBytes, chunkSeconds } from '../../server/lib/transcript.js';
 
 export const TRANSCRIBE_PROMPT = 'Transcribe this audio exactly, in its own language. Reply with only the transcript. If there is no speech, reply NONE.';
@@ -218,7 +219,7 @@ export async function readImageText(blob) {
     body: JSON.stringify({ model: cfg.model, stream: false, messages: [{ role: 'user', content: [{ type: 'image_url', image_url: { url: `data:${mime};base64,${base64}` } }, { type: 'text', text: IMAGE_TEXT_PROMPT }] }] }),
   });
   const data = await _json(res, 'Reading the image');
-  return cleanExtracted(data.choices?.[0]?.message?.content || '');
+  return cleanExtracted(contentText(data.choices?.[0]?.message?.content));
 }
 
 // One definition of what's a picture, a voice note, or a file (file-kinds.js).
