@@ -171,7 +171,7 @@ test('wiring: start, Connect Anyway, the shared resolver and the hand-built addr
   assert.match(platform, /if \(BUNDLED_ASSET_PREFIXES\.some\(p => path\.startsWith\(p\)\)\) return path;/);
   assert.match(read('../src/lib/link-preview.js'), /previewImageUrl = \(url\) => serverMediaUrl\(apiUrl\(/);
   assert.match(read('../src/lib/link-preview.js'), /previewIconUrl = \(url\) => serverMediaUrl\(apiUrl\(/);
-  assert.match(read('../src/components/settings/SettingsServerConnection.svelte'), /<img src=\{serverMediaUrl\(/);
+  assert.match(read('../src/components/settings/SettingsServerConnection.svelte'), /<img src=\{providerLogo\(/);
 });
 
 test('what is kept or sent on gets the real address back', () => {
