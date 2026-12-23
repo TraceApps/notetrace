@@ -14,6 +14,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
+- **A wrong server AI key says so** (found with [cooktrace#117](https://github.com/TraceApps/cooktrace/issues/117)). With Trace set by environment variables and a wrong `AI_API_KEY`, it said "Not signed in. Sign in again to use Trace." It now says the provider refused the server's key, with the provider's own words. Reaching the limit of requests a minute, or sending too much at once, also says so instead of only an error number.
 - **A picture can be pasted into a note as soon as it's open** (from [#49](https://github.com/TraceApps/notetrace/issues/49)). After opening an existing note, or one started from an image, Ctrl+V did nothing until you clicked into the text.
 - **A sign-in provider's logo shows on the Android app's setup screen and in Settings, Server Connection.** When the logo is a file on your server (`/uploads/...`), these screens looked for it on the app itself, because no server is saved yet when they show; the logo stayed blank. They now load it from the server you entered.
 - **Trace reads replies made of content blocks** (from [nutritrace#372](https://github.com/TraceApps/nutritrace/issues/372), fix by @BalderSKY). Mistral 5 Flash and some other models answer with a list of blocks (their thinking, then the text) instead of plain text, which showed as "[object Object]" or as an empty answer. Trace now reads the text and leaves the thinking out, and so does reading the text in a picture.

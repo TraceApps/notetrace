@@ -266,6 +266,12 @@ router.post('/relay', requireAuth, aiRelayLimit, wrap(async (req, res) => {
     // that routes one name to many models).
     if (out.toolsRouted) out.data.trace_tools_routed = true;
   }
+  // The provider refusing the server's key isn't the person signed out: a
+  // 401 or 403 from it is sent on as 502, with the provider's words.
+  if (out.status === 401 || out.status === 403) {
+    const said = out.data?.error?.message || (typeof out.data?.error === 'string' ? out.data.error : '');
+    return res.status(502).json({ error: { message: `The AI provider refused the server's key${said ? `: ${said}` : '.'} Check AI_API_KEY.` } });
+  }
   res.status(out.status).json(out.data);
 }));
 

@@ -236,6 +236,8 @@ async function _post(relay, url, headers, body, signal) {
   const res = await fetch(apiUrl('/api/ai/relay'), { method: 'POST', credentials: 'include', headers: h, body: JSON.stringify({ body }), signal });
   const data = await res.json().catch(() => ({}));
   if (res.status === 401) return { ok: false, status: 401, data: { error: { message: 'Not signed in. Sign in again to use Trace.' } } };
+  // The server's own refusals (too many requests, too large) say it as a string.
+  if (typeof data?.error === 'string') data.error = { message: data.error };
   return { ok: res.ok, status: res.status, data };
 }
 
