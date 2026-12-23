@@ -14,6 +14,7 @@
    * Emits `done` with { drawing, changed }; the note editor turns it into the
    * picture and saves both.
    */
+  import { darkBars } from '../../lib/bar-theme.js';
   import { onMount, onDestroy, createEventDispatcher, tick } from 'svelte';
   import { fade } from 'svelte/transition';
   import { _ } from 'svelte-i18n';
@@ -427,7 +428,7 @@
   $: drawTool = DRAW_TOOLS.includes(tool);
 </script>
 
-<div class="dw" use:portal role="dialog" aria-modal="true" tabindex="-1" use:dialogFocus aria-label={$_('drawing.title')} transition:fade={{ duration: 140 }}>
+<div class="dw" use:portal role="dialog" use:darkBars aria-modal="true" tabindex="-1" use:dialogFocus aria-label={$_('drawing.title')} transition:fade={{ duration: 140 }}>
   <header class="dw-bar">
     <button class="dw-btn" on:click={done} aria-label={$_('drawing.close')} title={$_('drawing.close')} disabled={busy}>
       <span class="material-symbols-rounded">arrow_back</span>

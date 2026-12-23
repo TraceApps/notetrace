@@ -12,6 +12,7 @@ import './styles/animations.css';
 import './styles/buttons.css';
 import './styles/forms.css';
 import './styles/fold.css';
+import './lib/bar-theme.js';
 import App from './App.svelte';
 import { applyBannerText } from './stores/settings.js';
 import { DB } from './lib/db.js';

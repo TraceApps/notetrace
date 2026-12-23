@@ -1,5 +1,6 @@
 <script>
   /** ImageViewer: full-screen view of a note's images, with arrows and swipe. */
+  import { darkBars } from '../../lib/bar-theme.js';
   import { onMount, onDestroy, createEventDispatcher } from 'svelte';
   import { fade } from 'svelte/transition';
   import { _ } from 'svelte-i18n';
@@ -35,7 +36,7 @@
 
 <!-- svelte-ignore a11y-click-events-have-key-events -->
 <!-- svelte-ignore a11y-no-static-element-interactions -->
-<div use:portal class="viewer" role="dialog" aria-modal="true" tabindex="-1" use:dialogFocus aria-label={$_('attachments.image')}
+<div use:portal class="viewer" role="dialog" use:darkBars aria-modal="true" tabindex="-1" use:dialogFocus aria-label={$_('attachments.image')}
   in:fade={{ duration: 140 }} on:click|self={close}
   on:touchstart={(e) => { startX = e.touches[0].clientX; }}
   on:touchend={(e) => { if (startX == null) return; const dx = e.changedTouches[0].clientX - startX; startX = null; if (Math.abs(dx) > 50) go(dx < 0 ? 1 : -1); }}>

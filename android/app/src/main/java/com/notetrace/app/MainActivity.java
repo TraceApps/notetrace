@@ -21,6 +21,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(ShareIntentPlugin.class);
         registerPlugin(NoteRemindersPlugin.class);
         registerPlugin(FoldPlugin.class);
+        registerPlugin(BarThemePlugin.class);
         registerPlugin(VoiceRecorderPlugin.class);
         registerPlugin(NotePrintPlugin.class);
         registerPlugin(NoteWidgetPlugin.class);
