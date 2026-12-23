@@ -7,6 +7,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+---
+
+## [1.2.0-dev04] - 2026-12-23 (pre-release)
+
+A dev pre-release of the 1.2.0 minor: paste a picture straight into a new note, defaults for everyone, and a long round of Android fixes: Tasks Due notifications, Back, Brave single sign-on, pictures over plain HTTP, and a clear message when a reverse proxy blocks the app.
+
 ### Added
 
 - **Paste a picture on the notes page to start a note with it** ([#49](https://github.com/TraceApps/notetrace/issues/49), thanks @DavidPerezIngeniero). With no note open, Ctrl+V (⌘V on a Mac) opens a new note with the copied picture attached. With a note open, the picture goes into it. [Guide](https://traceapps.github.io/docs/notetrace/features/#images)
@@ -33,6 +39,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 - **Someone a note is shared with can't rewrite links in your other notes** (an access audit after [cooktrace#110](https://github.com/TraceApps/cooktrace/issues/110)). When someone you share a note with renames it, links to it change only in your notes they can edit too; before, they could have any link text rewritten across all your notes, ones never shared with them included.
 - **cross-spawn** 7.1.2 closes [GHSA-ghv9-86vm-4v8m](https://github.com/advisories/GHSA-ghv9-86vm-4v8m). It only affects Windows, and only the MCP library brings it in, so NoteTrace in Docker was never exposed.
+- **hono** 4.13.28 and **semver** 7.8.6 on the server close [GHSA-fchq-xxfc-3c5m](https://github.com/advisories/GHSA-fchq-xxfc-3c5m) and [GHSA-rfgr-cjwv-66j6](https://github.com/advisories/GHSA-rfgr-cjwv-66j6). The first only affects servers on AWS Lambda, which NoteTrace isn't.
+- **Build tools updated**: vite 7.3.8 closes [GHSA-p4f5-76q4-ffq7](https://github.com/advisories/GHSA-p4f5-76q4-ffq7), which only affects a development server open to the network, and terser, tar and others are on patched versions. None of them run in the server or the apps, where `npm audit` reports 0 vulnerabilities.
 
 ---
 
