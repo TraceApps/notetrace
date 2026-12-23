@@ -21,3 +21,11 @@ test('editor scroller children never shrink below their content (#8)', () => {
   // rows that follow are drawn over the middle of the note.
   assert.match(editor, /\.editor-scroll > :global\(\*\) \{ flex-shrink: 0; \}/);
 });
+
+test('on a phone the toolbar sits below the scroller, not over it', () => {
+  // Floating over the scroller, it covered the line being typed: the editor
+  // counts a line as in view anywhere inside the scroller.
+  const rule = editor.match(/\.narrow \.editor-bar \{[^}]*\}/s)?.[0] || '';
+  assert.ok(rule && !/position:\s*(fixed|absolute|sticky)/.test(rule), rule);
+  assert.match(rule, /margin-bottom: var\(--kb, 0px\)/);
+});

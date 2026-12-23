@@ -1885,7 +1885,8 @@
      follows (labels, reminder, share, backlinks) would be drawn over the
      middle of the note (#8). */
   .editor-scroll > :global(*) { flex-shrink: 0; }
-  .narrow .editor-scroll { padding: 8px 20px calc(88px + var(--safe-bottom) + var(--kb, 0px)); }
+  .narrow .editor-scroll { padding: 8px 20px calc(36px + var(--safe-bottom) + var(--kb, 0px)); }
+  .narrow:has(> .editor-bar) .editor-scroll { padding-bottom: 36px; scroll-padding-bottom: 12px; }
 
   .editor-chips { display: flex; flex-wrap: wrap; gap: 8px; }
   .chip {
@@ -1909,9 +1910,12 @@
     padding: 10px 16px 10px 22px;
     border-top: 1px solid var(--note-border);
   }
+  /* Below the scroller, not floating over it: the editor scrolls the line
+     being typed into the scroller's view, and behind the bar it was in view
+     but covered. */
   .narrow .editor-bar {
-    position: fixed; left: 0; right: 0; bottom: 0;
-    bottom: var(--kb, 0px);
+    position: relative; flex-shrink: 0;
+    margin-bottom: var(--kb, 0px);
     padding: 6px 8px calc(6px + var(--safe-bottom));
     background: var(--glass-surface);
     border-top-color: color-mix(in srgb, var(--note-glow, var(--accent)) 25%, var(--note-border));

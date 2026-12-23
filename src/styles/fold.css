@@ -33,6 +33,7 @@ html.fold-book .panel {
 /* Full-screen editor on a phone: the note above the fold, its toolbar and the keyboard below. */
 html.fold-tabletop .editor-panel.narrow { padding-bottom: calc(100dvh - var(--fold-start)) !important; }
 html.fold-tabletop .editor-panel.narrow .editor-scroll { padding-bottom: 20px !important; }
+html.fold-tabletop .editor-panel.narrow .editor-bar { position: fixed !important; left: 0; right: 0; bottom: var(--kb, 0px); margin-bottom: 0 !important; }
 html.fold-tabletop .editor-panel.narrow::after {
   content: ''; position: fixed; left: 0; right: 0; top: var(--fold-start); height: 1px;
   background: var(--note-border, var(--border)); pointer-events: none;

@@ -7,6 +7,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+### Fixed
+
+- **On a phone, the line you're typing stays in view.** Once a note or a checklist filled the screen, new lines went in behind the toolbar, and in a browser where the keyboard covers the page, behind the keyboard too. The text now ends where the toolbar starts.
+- **The Android app stays clear of the status and navigation bars, and of the keyboard.** On Android 15 or later with an older Android System WebView, the top of each screen sat under the clock and battery icons, the bottom under the navigation bar, and the keyboard covered the field being typed in. The keyboard plugin was undoing the part of the app that keeps clear of them. With a current one, a long note pushed its own Back, title and pin under the clock while you typed.
+
 ---
 
 ## [1.2.0-dev04] - 2026-12-23 (pre-release)
