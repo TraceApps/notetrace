@@ -29,6 +29,7 @@
   import { currentUser, userMgmtActive } from '../stores/auth.js';
   import { fold } from '../lib/fold.js';
   import { isNative, getServerUrl, resolveAssetUrl } from '../lib/platform.js';
+  import { HIDDEN_SETTINGS, HIDDEN_SETTINGS_NOTE } from '../lib/hidden-settings.js';
   import {
     bannerStyle, disableAnimations, accentColor, appearance,
   } from '../stores/settings.js';
@@ -254,6 +255,7 @@
   // the user is currently on so a mid-typing search that doesn't
   // match doesn't make the rail feel like it lost the user's place.
   $: sectionVisible = (query, key) => {
+    if (HIDDEN_SETTINGS.has(key)) return false;
     if (!query) return true;
     if (key === currentSection) return true;
     return (SECTION_KEYWORDS[key] || []).some(kw => kw.includes(query));
@@ -268,7 +270,7 @@
   // getServerUrl() — that value doesn't flip without a full reload.
   $: isNativeLocal = isNative && !getServerUrl();
   // Show admin group when there's a real server with users to manage.
-  $: showAdminGroup = !isNativeLocal && (!$userMgmtActive || $currentUser?.role === 'admin');
+  $: showAdminGroup = !isNativeLocal && !HIDDEN_SETTINGS.has('users') && (!$userMgmtActive || $currentUser?.role === 'admin');
 
   // ── Deep-link search scroll ────────────────────────────────────────────
   // When the user searches on the main page then drills into a section,
@@ -465,7 +467,7 @@
   </button>
 
 
-  <p class="settings-group-label">{$_('settings_page.group.integrations')}</p>
+  {#if !HIDDEN_SETTINGS.has('ai')}<p class="settings-group-label">{$_('settings_page.group.integrations')}</p>{/if}
   <button class="section-toggle" class:hidden={!sectionVisible(settingsQuery, 'ai')} class:active={currentSection === 'ai'} aria-current={currentSection === 'ai' ? 'page' : undefined} on:click={() => toggleSection('ai')}>
     <span class="material-symbols-rounded si">smart_toy</span>
     <span>{$_('settings.ai.section')}</span>
@@ -566,6 +568,12 @@
     <span>{$_('settings.about.section')}</span>
     <span class="material-symbols-rounded chevron">expand_more</span>
   </button>
+  {#if HIDDEN_SETTINGS_NOTE}
+    <p class="hidden-settings-note">
+      {HIDDEN_SETTINGS_NOTE.text}
+      <a href={HIDDEN_SETTINGS_NOTE.url} target="_blank" rel="noopener">{HIDDEN_SETTINGS_NOTE.link}</a>
+    </p>
+  {/if}
 {/snippet}
 
 <div class="page-shell">
@@ -1015,6 +1023,9 @@
     color: var(--text-3);
     margin: 0;
   }
+  .hidden-settings-note { margin: 0; padding: 16px var(--page-px) 12px; font-size: 13px; line-height: 1.5; color: var(--text-3); }
+  .hidden-settings-note a { color: var(--accent); }
+  .subpage-view .settings-mobile-index .hidden-settings-note { display: none; }
   /* Drill-in indicator: chevron always points right. */
   .chevron { font-size: 20px; color: var(--text-3); margin-left: auto; transform: rotate(-90deg); }
 
