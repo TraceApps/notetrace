@@ -21,6 +21,7 @@ import { join } from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
+import { instantMs } from '../server/lib/field-sync.js';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const PW = 'Str0ng-Pass-77!x';
@@ -410,7 +411,7 @@ test("an old app with a fast clock bringing a note back doesn't date the note's 
   // No client_now: an app from before these answers, its clock a day ahead.
   await call('POST', '/api/sync/push', { tables: { notes: [{ ...copy, updated_at: iso(ahead) }], checklist_items: [{ ...irest, client_id: 7501, server_id: iid, text: 'one, edited', updated_at: iso(ahead) }] } });
   const times = JSON.parse(srv.q('SELECT field_times FROM notes WHERE id = ?', n.id)[0].field_times || '{}');
-  for (const [k, v] of Object.entries(times)) assert.ok(Date.parse(v) <= Date.now() + 5000, `${k} ${v}`);
+  for (const [k, v] of Object.entries(times)) assert.ok(instantMs(v) <= Date.now() + 5000, `${k} ${v}`);
 });
 
 test("a title changed offline before a later change of the text keeps its own time (field_edits)", async (t) => {
