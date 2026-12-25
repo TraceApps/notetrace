@@ -72,6 +72,22 @@ test('image text sends a vision message and treats NONE as no text', async () =>
   }
 });
 
+test('Claude: the text of a picture, with room to think first, and a reply cut off is not kept', async () => {
+  const real = globalThis.fetch;
+  let answer; const asked = [];
+  globalThis.fetch = async (url, o) => { asked.push(JSON.parse(o.body)); return new Response(JSON.stringify(answer), { status: 200 }); };
+  const read = () => readImageText({ provider: 'claude', apiKey: 'k', model: 'claude-opus-5-6' }, { base64: 'AAAA', mime: 'image/png' });
+  try {
+    answer = { content: [{ type: 'thinking', thinking: '', signature: 's' }, { type: 'text', text: 'Total: $12' }], stop_reason: 'end_turn' };
+    assert.equal(await read(), 'Total: $12');
+    assert.equal(asked[0].max_tokens, 16384);
+    answer = { content: [{ type: 'text', text: 'Tot' }], stop_reason: 'max_tokens' };
+    await assert.rejects(read(), (e) => e.code === 'trace_stopped_length');
+    answer = { content: [{ type: 'text', text: 'NONE' }], stop_reason: 'end_turn' };
+    assert.equal(await read(), '');
+  } finally { globalThis.fetch = real; }
+});
+
 test('provider support and errors', async () => {
   assert.equal(canTranscribe('claude'), false);
   await assert.rejects(transcribeAudio({ provider: 'claude' }, { buffer: Buffer.from('x'), mime: 'audio/webm' }), /can't transcribe/);

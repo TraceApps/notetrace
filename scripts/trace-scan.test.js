@@ -245,7 +245,7 @@ test('MCP offers read_notes as a read tool and takes its ids as numbers', () => 
 // ignores it and asks for a tool anyway, with no text. Each call asks for
 // another page, as a model going through many notes does, unless a test
 // plans the calls itself (`plan`, TraceApps/nutritrace#287).
-let stopAfter = Infinity, rejectChoice = false, rejectStatus = 400, ignoreChoice = false, perRound = 1, argPad = '', plan = null;
+let stopAfter = Infinity, rejectChoice = false, rejectStatus = 400, ignoreChoice = false, perRound = 1, argPad = '', plan = null, thinking = false;
 const callOf = (n, k) => (plan ? plan(n, k) : { name: 'search_notes', args: { query: 'license', offset: n * 100 + k, ...(argPad ? { pad: argPad } : {}) } });
 const seen = [];
 const toolRounds = (b, path) => (path.startsWith('/claude')
@@ -269,7 +269,7 @@ const endpoint = http.createServer((req, res) => {
     if (req.url.startsWith('/claude')) {
       out = b.tool_choice?.type === 'none' || n >= stopAfter
         ? { content: [{ type: 'text', text: `answer after ${n}` }], stop_reason: 'end_turn' }
-        : { content: Array.from({ length: perRound }, (_, k) => { const c = callOf(n, k); return { type: 'tool_use', id: `t${n}_${k}`, name: c.name, input: c.args }; }), stop_reason: 'tool_use' };
+        : { content: [...(thinking ? [{ type: 'thinking', thinking: '', signature: `s${n}` }] : []), ...Array.from({ length: perRound }, (_, k) => { const c = callOf(n, k); return { type: 'tool_use', id: `t${n}_${k}`, name: c.name, input: c.args }; })], stop_reason: 'tool_use' };
     } else if (req.url.startsWith('/gemini')) {
       out = b.toolConfig?.functionCallingConfig?.mode === 'NONE' || n >= stopAfter
         ? { candidates: [{ content: { parts: [{ text: `answer after ${n}` }] }, finishReason: 'STOP' }] }
@@ -298,7 +298,7 @@ const client = await import('../src/lib/aiChat.js');
 let calls = 0, toolResult = { count: 0, notes: [] };
 client.setToolHandler(async () => { calls++; return toolResult; });
 const TOOLS = [NOTE_TOOLS.find((t) => t.name === 'search_notes')];
-const fresh = (o = {}) => { seen.length = 0; calls = 0; stopAfter = o.stopAfter ?? Infinity; rejectChoice = !!o.rejectChoice; rejectStatus = o.rejectStatus ?? 400; ignoreChoice = !!o.ignoreChoice; toolResult = o.toolResult ?? { count: 0, notes: [] }; perRound = o.perRound ?? 1; argPad = o.argPad ?? ''; plan = o.plan ?? null; };
+const fresh = (o = {}) => { seen.length = 0; calls = 0; stopAfter = o.stopAfter ?? Infinity; rejectChoice = !!o.rejectChoice; rejectStatus = o.rejectStatus ?? 400; ignoreChoice = !!o.ignoreChoice; toolResult = o.toolResult ?? { count: 0, notes: [] }; perRound = o.perRound ?? 1; argPad = o.argPad ?? ''; plan = o.plan ?? null; thinking = !!o.thinking; };
 const ask = (provider) => client.callAI({
   provider, apiKey: 'k', model: provider === 'oai-compat' ? 'local' : undefined, baseUrl: provider === 'oai-compat' ? ENDPOINT : undefined,
   messages: [{ role: 'user', content: 'Find every license key in my notes.' }], systemPrompt: 'You are Trace.', tools: TOOLS,
@@ -321,8 +321,13 @@ test('out of rounds, a last request with the tools off answers from what was fou
     assert.equal(calls, 12, `${provider}: 12 rounds of tools`);
     assert.equal(seen.length, 13);
     const last = seen[12].body;
-    const system = provider === 'oai-compat' ? last.messages[0].content : provider === 'claude' ? last.system : last.systemInstruction.parts[0].text;
-    assert.ok(system.startsWith('You are Trace.') && system.endsWith(client.OUT_OF_ROUNDS), `${provider}: told to answer in the system prompt`);
+    if (provider === 'claude') {
+      assert.equal(last.system, 'You are Trace.', 'the system prompt never changes');
+      assert.deepEqual(last.messages.at(-1).content.at(-1), { type: 'text', text: client.OUT_OF_ROUNDS });
+    } else {
+      const system = provider === 'oai-compat' ? last.messages[0].content : last.systemInstruction.parts[0].text;
+      assert.ok(system.startsWith('You are Trace.') && system.endsWith(client.OUT_OF_ROUNDS), `${provider}: told to answer in the system prompt`);
+    }
     // Only the last request is: the rounds before go as they always did.
     const before = seen[11].body;
     assert.equal(provider === 'oai-compat' ? before.messages[0].content : provider === 'claude' ? before.system : before.systemInstruction.parts[0].text, 'You are Trace.');
@@ -334,6 +339,23 @@ test('out of rounds, a last request with the tools off answers from what was fou
     if (provider === 'claude') assert.equal(last.messages.at(-1).content[0].type, 'tool_result');
     if (provider === 'gemini') assert.ok(last.contents.at(-1).parts[0].functionResponse);
   }
+});
+
+// Claude Opus 5.6, Sonnet 5.6 and Fable 5.2 refuse (400) their own thinking
+// sent back after an edit to the system prompt, the tools or an earlier
+// message. Every request has to be the one before it with more at the end.
+test('Claude: within a turn, nothing already sent is changed, thinking included', async () => {
+  fresh({ thinking: true });
+  assert.equal(await ask('claude'), 'answer after 12');
+  assert.equal(seen.length, 13);
+  for (let i = 1; i < seen.length; i++) {
+    const [a, b] = [seen[i - 1].body, seen[i].body];
+    assert.equal(b.system, a.system, `request ${i + 1}: system`);
+    assert.deepEqual(b.tools, a.tools, `request ${i + 1}: tools`);
+    assert.deepEqual(b.messages.slice(0, a.messages.length), a.messages, `request ${i + 1}: messages so far`);
+  }
+  const thought = seen[12].body.messages.filter((m) => m.role === 'assistant').map((m) => m.content[0]);
+  assert.deepEqual(thought, Array.from({ length: 12 }, (_, n) => ({ type: 'thinking', thinking: '', signature: `s${n}` })));
 });
 
 test('a server that refuses tool_choice is asked once more without it; one that ignores it still gets an answer said', async () => {
@@ -433,7 +455,9 @@ const PROVIDERS = ['oai-compat', 'claude', 'gemini'];
 // The same call every time, its arguments' keys in another order every other round.
 const sameCall = (name = 'search_notes') => (n) => ({ name, args: n % 2 ? { label: 'Work', query: 'license' } : { query: 'license', label: 'Work' } });
 const repeated = (s) => (reply.TOOL_REPEATED ? JSON.stringify(s.body).split(reply.TOOL_REPEATED).length - 1 : 0);
-const systemOf = (s) => (s.path.startsWith('/claude') ? s.body.system : s.path.startsWith('/gemini') ? s.body.systemInstruction.parts[0].text : s.body.messages[0].content);
+// Claude is told at the end of the last message, the others in the system prompt.
+const claudeNote = (b) => { const c = b.messages.at(-1).content; return Array.isArray(c) && c.at(-1).type === 'text' ? `\n\n${c.at(-1).text}` : ''; };
+const systemOf = (s) => (s.path.startsWith('/claude') ? s.body.system + claudeNote(s.body) : s.path.startsWith('/gemini') ? s.body.systemInstruction.parts[0].text : s.body.messages[0].content);
 const toolsOff = (s) => (s.path.startsWith('/claude') ? s.body.tool_choice?.type === 'none' : s.path.startsWith('/gemini') ? s.body.toolConfig?.functionCallingConfig?.mode === 'NONE' : s.body.tool_choice === 'none');
 
 test('#287: the same call a second time isn\'t run again: the model hears it has that answer already', async () => {

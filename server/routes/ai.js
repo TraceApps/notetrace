@@ -73,6 +73,8 @@ const AI_MODEL_RENAMES = {
   'gemini-3.1-pro': 'gemini-3.1-pro-preview',
   'gemini-3-pro-preview': 'gemini-3.1-pro-preview',
   'gpt-5.6': 'gpt-5.6-sol',
+  'gpt-4o': 'gpt-6-luna',
+  'gpt-4o-mini': 'gpt-6-luna',
 };
 const renamedModel = (model) => AI_MODEL_RENAMES[model] || model;
 
@@ -360,7 +362,8 @@ async function _callClaude(apiKey, model, messages, systemPrompt, signal) {
   if (!ok) throw new Error(data.error?.message || `Claude API error ${status}`);
   const short = stoppedShort('claude', data);
   if (short) throw stoppedShortError(short);
-  return data.content[0].text;
+  // The text only: newer models think first, and that's a block of its own.
+  return data.content.filter(b => b.type === 'text').map(b => b.text).join('\n');
 }
 
 // The app's limit (it was 1,024 here, which cut a long rewrite off); a

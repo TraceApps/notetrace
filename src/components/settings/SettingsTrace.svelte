@@ -328,7 +328,7 @@
       <div class="setting-row">
         <span class="setting-label">{$_('settings_trace_ct.custom_model_id')}</span>
         <input aria-label={$_('settings_trace_ct.custom_model_id')} class="input" type="text" style="width:220px"
-          placeholder={$aiProvider === 'gemini' ? 'gemini-3.5-flash' : $aiProvider === 'claude' ? 'claude-sonnet-5' : 'gpt-4o'}
+          placeholder={$aiProvider === 'gemini' ? 'gemini-3.8-flash' : $aiProvider === 'claude' ? 'claude-sonnet-5-6' : 'gpt-6-luna'}
           bind:value={aiCustomModelVal} on:input={_syncModelFromSelect} on:change={_autoTest} />
       </div>
       <div style="padding:8px 16px 12px;display:flex;gap:8px;align-items:flex-start">

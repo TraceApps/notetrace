@@ -96,6 +96,14 @@ test('resendIfEmpty: the same request once more, only once', async () => {
   await assert.rejects(resendIfEmpty('openai', {}, async () => { if (n++) throw Object.assign(new Error('stopped'), { name: 'AbortError' }); return empty; }), { name: 'AbortError' }, 'a cancel stays a cancel');
 });
 
+test("Claude's safety check: said as such, and what came before it isn't used", () => {
+  assert.equal(stoppedShort('claude', { content: [{ type: 'text', text: 'Half an ans' }], stop_reason: 'refusal' }), 'refused');
+  assert.equal(stoppedShort('claude', { content: [], stop_reason: 'refusal' }), 'refused', 'not an empty answer: it is not asked again');
+  const e = stoppedShortError('refused');
+  assert.equal(e.code, 'trace_stopped_refused');
+  assert.equal(JSON.parse(read('../src/i18n/en.json')).trace_reply.stopped_refused, e.message);
+});
+
 test('the message, and the app says it in English', () => {
   const e = stoppedShortError('empty');
   assert.equal(e.code, 'trace_stopped_empty');
@@ -111,7 +119,8 @@ const seen = [];
 const reply = (url, kind) => {
   if (url.startsWith('/claude')) {
     if (kind === 'tool') return { content: [{ type: 'tool_use', id: `tu_${seen.length}`, name: toolCall.name, input: toolCall.args }], stop_reason: 'tool_use' };
-    const content = kind === 'text' ? [{ type: 'text', text: 'Logged your lunch.' }] : kind === 'blank' ? [{ type: 'text', text: ' \n' }] : [];
+    // Newer models think first, in a block of its own with no text.
+    const content = kind === 'text' ? [{ type: 'thinking', thinking: '', signature: 's' }, { type: 'text', text: 'Logged your lunch.' }] : kind === 'blank' ? [{ type: 'text', text: ' \n' }] : [];
     return { content, stop_reason: 'end_turn' };
   }
   if (url.startsWith('/gemini')) {
@@ -270,7 +279,7 @@ test('through the relay: the same call again is counted once, by the app, and th
     assert.equal(toolCalls.length, 1, `${p}: the search ran once`);
     assert.equal(seen.length, 4, `${p}: 4 requests, not 13: the relay passes each on once`);
     const last = seen[3].body;
-    const system = p === 'oai-compat' ? last.messages[0].content : p === 'claude' ? last.system : last.systemInstruction.parts[0].text;
+    const system = p === 'oai-compat' ? last.messages[0].content : p === 'claude' ? last.messages.at(-1).content.at(-1).text : last.systemInstruction.parts[0].text;
     assert.ok(system.includes(client.OUT_OF_ROUNDS) && /stuck repeating search_notes/.test(system), p);
     assert.ok(p === 'oai-compat' ? last.tool_choice === 'none' : p === 'claude' ? last.tool_choice?.type === 'none' : last.toolConfig?.functionCallingConfig?.mode === 'NONE', p);
   }
