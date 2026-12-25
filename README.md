@@ -29,6 +29,8 @@ No accounts, no telemetry, no cloud sync unless you opt in.</p>
 
 ---
 
+**[Try the demo](https://traceapps.github.io/notetrace/).** Runs in your browser with sample notes. Sharing, sync, Trace and server settings aren't included.
+
 **Jump to:** [What it is](#what-notetrace-is) · [Status](#status) · [Install](#install) · [Env vars](#env-vars) · [Docs](https://traceapps.github.io/docs/notetrace/)
 
 ---
@@ -101,7 +103,7 @@ The foundation it shares with the other Trace apps:
 - **Integrations.** API tokens, webhooks, an MCP endpoint, and a public API that lets another app add notes and tasks with a token that can do nothing else ([Public API](https://traceapps.github.io/docs/notetrace/public-api/)).
 - **Accessibility.** Dialogs hold and return focus, switches say what they are, landmarks and headings are in place, and text meets contrast targets, checked with an automated audit.
 
-What comes next, including the Wear OS companion, is in [ROADMAP.md](ROADMAP.md).
+Planned work is in [ROADMAP.md](ROADMAP.md).
 
 ---
 
