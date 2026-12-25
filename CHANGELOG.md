@@ -7,6 +7,19 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+### Added
+
+- **Paste a whole list into a checklist.** Each line becomes its own item, without its bullet or number, and `- [x]` lines come in checked. One Undo takes it all back out. Before, the list went into a single item.
+- **Sort a checklist A to Z**, from More Options, with Undo. Numbers sort by value (2 before 10), and it works offline.
+
+### Changed
+
+- **Switching text to a checklist also removes `•` bullets**, not just `-`, `*`, `+` and numbers.
+
+### Fixed
+
+- **Undoing a deleted item keeps the order you dragged.** The list went back to its earlier order on screen until you reopened the note.
+
 ---
 
 ## [1.2.0] - 2026-12-25

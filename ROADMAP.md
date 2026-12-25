@@ -31,6 +31,7 @@ Items marked ~~strikethrough~~ have been implemented.
 - ~~Right-to-left writing~~ ([#21](https://github.com/TraceApps/notetrace/issues/21))
 - ~~Version history with one-tap restore~~
 - ~~Uncheck All and Delete Checked on a checklist, from the checked-items bar, with Undo, on the web, Android, and the watch~~ ([#7](https://github.com/TraceApps/notetrace/issues/7))
+- ~~Paste a list into a checklist as one item per line, and sort a checklist A to Z~~
 
 ## Android and Sync
 
@@ -40,7 +41,8 @@ Items marked ~~strikethrough~~ have been implemented.
 - ~~Native reminders on Android~~
 - ~~Biometric app lock~~
 - ~~Editing offline in the browser, with an outbox that syncs when you're back~~
-- Attachments offline in the browser: hold an image, voice note, drawing, or file on the device and upload it when the connection is back (today they need a connection; text, checklists, colors, labels, and reminders already work offline)
+- ~~Pictures, drawings, and voice notes added offline in the browser, uploaded when the connection is back~~
+- Other files (a PDF, a document) added offline in the browser: they still need a connection
 - Sharing, version history, and imports while offline: they need the server today, and say so
 
 ## Sharing and Import

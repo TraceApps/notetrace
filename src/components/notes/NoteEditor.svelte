@@ -31,6 +31,8 @@
   import { showError, showInfo, showUndo } from '../../stores/toast.js';
   import TipTapEditor from './TipTapEditor.svelte';
   import ChecklistEditor from './ChecklistEditor.svelte';
+  import { linesToItems } from '../../../server/lib/checklist-lines.js';
+  import { byPosition, withOrder } from '../../lib/checklist-edit.js';
   import ColorPalette from './ColorPalette.svelte';
   import LabelPicker from './LabelPicker.svelte';
   import Popover from './Popover.svelte';
@@ -104,7 +106,7 @@
   let archived = !!note?.archived;
   let trashed = !!note?.trashed_at;
   let noteLabels = note?.labels ? [...note.labels] : [...initialLabels];
-  let items = note?.items ? note.items.map(i => ({ ...i })) : (prefill?.items || []).map(i => ({ ...i }));
+  let items = (note?.items || prefill?.items || []).map((i, idx) => ({ ...i, position: i.position ?? idx + 1 }));
   let attachments = note?.attachments ? [...note.attachments] : [];
   let uploading = 0;
   // Images removed here, so a save still in flight can't put them back on screen.
@@ -255,7 +257,7 @@
   function onItemAdd(e) {
     touched = true;
     const { uuid, text, position } = e.detail;
-    items = [...items, { uuid, text, checked: false, position }];
+    items = byPosition([...items, { uuid, text, checked: false, position }]);
     enqueue(async () => {
       if (!noteId) { await ensureNote(); return; }
       const n = await NoteApi.addItem(noteId, { uuid, text, position });
@@ -350,19 +352,18 @@
   function onItemDelete(e) {
     touched = true;
     const { uuid } = e.detail;
-    const at = items.findIndex(i => i.uuid === uuid);
-    const gone = items[at];
+    const gone = items.find(i => i.uuid === uuid);
     items = items.filter(i => i.uuid !== uuid);
     enqueue(async () => {
       if (!noteId) return;
       const n = await NoteApi.deleteItem(noteId, uuid);
       updatedAt = n?.updated_at ?? updatedAt;
     });
-    if (gone) showUndo($_('notes.undo_item'), () => restoreItem(gone, at));
+    if (gone) showUndo($_('notes.undo_item'), () => restoreItem(gone));
   }
-  function restoreItem(item, at) {
+  function restoreItem(item) {
     touched = true;
-    items = [...items.slice(0, at), item, ...items.slice(at)];
+    items = byPosition([...items, item]);
     editorKey++;
     enqueue(async () => {
       if (!noteId) return;
@@ -371,11 +372,53 @@
     });
   }
   function onItemReorder(e) {
-    const { uuids } = e.detail;
+    const { uuids, undo } = e.detail;
+    sendOrder(uuids);
+    // Sorting: back to the order it had. Items added since keep their place.
+    if (undo) showUndo($_('notes.undo_sort'), () => { sendOrder(undo); checklistRef?.setOrder(undo); });
+  }
+  function sendOrder(uuids) {
+    touched = true;
+    items = withOrder(items, uuids);
     enqueue(async () => {
       if (!noteId) { await ensureNote(); return; }
       await NoteApi.reorderItems(noteId, uuids);
     });
+  }
+  /**
+   * A list pasted in: one item per line, sent as the same single-item writes
+   * typing them would make, with one undo for the lot. `into` is the item
+   * the first line went into, when there was one.
+   */
+  function onItemsPaste(e) {
+    touched = true;
+    const { into, added } = e.detail;
+    if (into) onItemUpdate({ detail: { uuid: into.uuid, patch: into.patch } });
+    items = byPosition([...items, ...added]);
+    for (const { uuid, text, checked, position } of added) {
+      enqueue(async () => {
+        if (!noteId) { await ensureNote(); return; }
+        const n = await NoteApi.addItem(noteId, { uuid, text, checked, position });
+        updatedAt = n?.updated_at ?? updatedAt;
+      });
+    }
+    enqueue(async () => { signalCountsChanged(); });
+    showUndo($_('notes.undo_paste', { values: { count: added.length + (into ? 1 : 0) } }), () => undoPaste(into, added));
+  }
+  function undoPaste(into, added) {
+    touched = true;
+    const uuids = new Set(added.map(i => i.uuid));
+    items = items.filter(i => !uuids.has(i.uuid));
+    checklistRef?.undoPaste(into, uuids);
+    if (into) onItemUpdate({ detail: { uuid: into.uuid, patch: into.before } });
+    for (const uuid of uuids) {
+      enqueue(async () => {
+        if (!noteId) return;
+        const n = await NoteApi.deleteItem(noteId, uuid);
+        updatedAt = n?.updated_at ?? updatedAt;
+      });
+    }
+    enqueue(async () => { signalCountsChanged(); });
   }
 
   // ── Voice notes and text in images ────────────────────────────────
@@ -880,15 +923,8 @@
     await enqueue(async () => {
       if (!noteId) {
         if (next === 'checklist') {
-          items = String(body || '').split('\n').map(l => l.trim()).filter(Boolean)
-            .map((line, i) => {
-              const task = line.match(/^[-*+]\s+\[([ xX])\]\s+(.*)$/);
-              const bare = line.replace(/^([-*+]|\d+[.)])\s+/, '');
-              const struck = bare.match(/^~~(.+)~~$/);
-              const text = task ? task[2] : struck ? struck[1] : bare;
-              const checked = task ? task[1].toLowerCase() === 'x' : !!struck;
-              return { uuid: crypto.randomUUID?.() || String(Date.now() + i), text, checked, position: i + 1 };
-            });
+          items = linesToItems(body)
+            .map((it, i) => ({ uuid: crypto.randomUUID?.() || String(Date.now() + i), ...it, position: i + 1 }));
           body = '';
         } else {
           body = items.map(i => `- [${i.checked ? 'x' : ' '}] ${i.text}`).join('\n');
@@ -1419,7 +1455,7 @@
           {:else}
             <ChecklistEditor bind:this={checklistRef} {items} editable={!contentLocked} checkable={!baseLocked}
               on:add={onItemAdd} on:update={onItemUpdate} on:delete={onItemDelete} on:reorder={onItemReorder}
-              on:uncheck-all={onUncheckAll} on:delete-checked={onDeleteChecked} />
+              on:uncheck-all={onUncheckAll} on:delete-checked={onDeleteChecked} on:paste-items={onItemsPaste} />
           {/if}
         {/key}
 
@@ -1712,6 +1748,11 @@
     {#if cooktraceOn($cooktraceLink) && kind === 'checklist' && !fullBar}
       <button class="sheet-item" on:click={() => fromSheet(openCooktrace, moreAnchor)}>
         <span class="material-symbols-rounded">add_shopping_cart</span>{$_('cooktrace.send')}
+      </button>
+    {/if}
+    {#if kind === 'checklist' && !contentLocked && items.length > 1}
+      <button class="sheet-item" on:click={() => { moreOpen = false; checklistRef?.sortAZ(); }}>
+        <span class="material-symbols-rounded">sort_by_alpha</span>{$_('notes.sort_az')}
       </button>
     {/if}
     {#if noteId && !baseLocked}

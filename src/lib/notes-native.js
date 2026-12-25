@@ -11,6 +11,7 @@ import { parseWaveform, parseSegments, waveformText, segmentsText } from '../../
 import { getDb, LOCAL_USER_ID } from './db-native.js';
 import { stripAccents } from './search-text.js';
 import { cleanTaskRepeat, nextDueDate } from '../../server/lib/task-rules.js';
+import { linesToItems } from '../../server/lib/checklist-lines.js';
 import { drawingText, parseDrawing } from '../../server/lib/drawing-meta.js';
 import { todayStr } from './due-dates.js';
 import { instantMs, laterThan } from './field-sync.js';
@@ -489,13 +490,7 @@ export const NotesNative = {
     await _snapshot(row, 'restore');
     const ts = _now();
     if (kind === 'checklist') {
-      const lines = String(row.body_md || '').split('\n').map(l => l.trim()).filter(Boolean).map(l => {
-        const task = l.match(/^[-*+]\s+\[([ xX])\]\s+(.*)$/);
-        if (task) return { text: task[2], checked: task[1].toLowerCase() === 'x' };
-        const bare = l.replace(/^([-*+]|\d+[.)])\s+/, '');
-        const struck = bare.match(/^~~(.+)~~$/);
-        return struck ? { text: struck[1], checked: true } : { text: bare, checked: false };
-      });
+      const lines = linesToItems(row.body_md);
       for (let i = 0; i < lines.length; i++) await _upsertItem(id, { ...lines[i], position: i + 1 }, ts);
       await _run(`UPDATE notes SET kind = 'checklist', body_md = '', updated_at = ?, sync_status = 'pending' WHERE id = ?`, [ts, id]);
     } else {

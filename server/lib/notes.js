@@ -23,6 +23,7 @@ import { dispatchWebhookEvent } from './webhooks.js';
 import { cleanLabelIcon } from './label-icons.js';
 import { parseWaveform, parseSegments, waveformText, segmentsText } from './voice-meta.js';
 import { cleanTaskRepeat, nextDueDate } from './task-rules.js';
+import { linesToItems } from './checklist-lines.js';
 import { drawingText, parseDrawing } from './drawing-meta.js';
 import { localParts } from './task-digest-core.js';
 
@@ -553,16 +554,7 @@ export const convertNote = db.transaction((u, id, kind) => {
   snapshotVersion(row, 'restore');
   const ts = now();
   if (kind === 'checklist') {
-    const lines = String(row.body_md || '').split('\n')
-      .map(l => l.trim())
-      .filter(Boolean)
-      .map(l => {
-        const task = l.match(/^[-*+]\s+\[([ xX])\]\s+(.*)$/);
-        if (task) return { text: task[2], checked: task[1].toLowerCase() === 'x' };
-        const bare = l.replace(/^([-*+]|\d+[.)])\s+/, '');
-        const struck = bare.match(/^~~(.+)~~$/);
-        return struck ? { text: struck[1], checked: true } : { text: bare, checked: false };
-      });
+    const lines = linesToItems(row.body_md);
     lines.forEach((it, i) => _upsertItem(row.user_id, id, { ...it, position: i + 1, checked_at: null }, ts));
     db.prepare(`UPDATE notes SET kind = 'checklist', body_md = '', updated_at = ? WHERE id = ?`).run(ts, id);
   } else {

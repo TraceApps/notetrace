@@ -18,6 +18,7 @@
   import { nextDueDate, cleanTaskRepeat } from '../../../server/lib/task-rules.js';
   import { showInfo } from '../../stores/toast.js';
   import { lineDirs, textDir } from '../../lib/text-dir.js';
+  import { pasteAsItems, positionsBetween, sortItemsAZ, withOrder } from '../../lib/checklist-edit.js';
 
   export let items = [];
   export let editable = true;
@@ -81,12 +82,12 @@
     return { update: fit, destroy: () => node.removeEventListener('input', fit) };
   }
 
-  async function focusItem(u, atEnd = true) {
+  async function focusItem(u, caret = null) {
     await tick();
     const node = inputs[u];
     if (!node) return;
     node.focus();
-    const pos = atEnd ? node.value.length : 0;
+    const pos = caret ?? node.value.length;
     node.setSelectionRange(pos, pos);
   }
 
@@ -213,6 +214,80 @@
     if (e.key === 'Enter') { e.preventDefault(); addFromNewRow(); }
   }
 
+  /**
+   * A list pasted into an item, or into the row that adds one: an item per
+   * line. One event for the lot, so there is one undo. A keyboard's own
+   * clipboard button types the text instead of pasting it, so that comes
+   * through beforeinput.
+   */
+  function onPaste(e, item = null) {
+    if (!editable) return;
+    const typed = e.type === 'beforeinput';
+    if (typed && (e.isComposing || !e.cancelable || e.inputType !== 'insertText')) return;
+    // Files other than a picture of the text attach to the note instead.
+    if (!typed && [...(e.clipboardData?.files || [])].some(f => !f.type.startsWith('image/'))) return;
+    const pasted = typed ? e.data : e.clipboardData?.getData('text/plain');
+    if (!pasted || !/[\r\n]/.test(pasted)) return;
+    const node = e.currentTarget;
+    const start = node.selectionStart ?? node.value.length, end = node.selectionEnd ?? start;
+    const after = node.value.slice(end);
+    const lines = pasteAsItems(pasted, node.value.slice(0, start), after);
+    if (!lines) return;
+    e.preventDefault();
+
+    let into = null, before, next;
+    if (item) {
+      clearTimeout(textTimers[item.uuid]);
+      delete textTimers[item.uuid];
+      const first = lines.shift();
+      // A repeating item moves on when ticked, so a pasted tick leaves it alone.
+      const tick = first.checked && !item.due_repeat;
+      into = {
+        uuid: item.uuid,
+        patch: { text: first.text, ...(tick ? { checked: true } : {}) },
+        before: { text: item.text, ...(tick ? { checked: false } : {}) },
+      };
+      const idx = list.findIndex(i => i.uuid === item.uuid);
+      before = item.position ?? 0;
+      next = list.slice(idx + 1).find(i => !i.checked)?.position;
+    } else {
+      before = open[open.length - 1]?.position ?? 0;
+      newText = '';
+    }
+    const at = positionsBetween(before, next, lines.length);
+    const added = lines.map((l, i) => ({ uuid: uuid(), ...l, position: at[i] }));
+    const rows = added.map(i => ({ ...i, id: i.uuid }));
+    if (into) {
+      const idx = list.findIndex(i => i.uuid === item.uuid);
+      list = [...list.slice(0, idx), { ...list[idx], ...into.patch }, ...rows, ...list.slice(idx + 1)];
+    } else list = [...list, ...rows];
+    dispatch('paste-items', { into, added });
+    const last = added[added.length - 1];
+    if (into && !last.checked) focusItem(last.uuid, after.trim() ? last.text.length - after.length : null);
+  }
+
+  /** Take a paste back out: its items go, and the one it started in reads as before. */
+  export function undoPaste(into, uuids) {
+    for (const u of [...uuids, ...(into ? [into.uuid] : [])]) { clearTimeout(textTimers[u]); delete textTimers[u]; }
+    list = list.filter(i => !uuids.has(i.uuid)).map(i => (into && i.uuid === into.uuid ? { ...i, ...into.before } : i));
+  }
+
+  /** Every item A to Z, checked ones too, so one unchecked later is already in its place. */
+  export function sortAZ() {
+    if (!editable) return;
+    flush();
+    const sorted = sortItemsAZ(list).map(i => i.uuid);
+    const was = withOrder(list, []).map(i => i.uuid);
+    if (sorted.join() === was.join()) { showInfo($_('notes.already_sorted')); return; }
+    setOrder(sorted);
+    dispatch('reorder', { uuids: sorted, undo: was });
+  }
+
+  /** Put the items in this order, without telling anyone. */
+  export function setOrder(uuids) {
+    list = withOrder(list, uuids);
+  }
+
   // Drag reorder applies to open items only; checked items keep their
   // place in the collapsed section below.
   function onConsider(e) {
@@ -254,6 +329,8 @@
           use:autosize={item.text}
           on:input={() => onText(item)}
           on:keydown={(e) => onKeydown(e, item)}
+          on:paste={(e) => onPaste(e, item)}
+          on:beforeinput={(e) => onPaste(e, item)}
           on:blur={() => textTimers[item.uuid] && flushText(item.uuid)}
         ></textarea>
         {#if item.due_date}
@@ -280,7 +357,7 @@
     <div class="item add-row" dir={lastDir}>
       <span class="material-symbols-rounded add-icon">add</span>
       <input class="item-text" dir={textDir(newText) || lastDir || 'auto'} aria-label={$_('notes.list_item')} placeholder={$_('notes.list_item')} bind:value={newText}
-        on:keydown={onNewKeydown} on:blur={addFromNewRow} />
+        on:keydown={onNewKeydown} on:paste={onPaste} on:beforeinput={onPaste} on:blur={addFromNewRow} />
     </div>
   {/if}
 
