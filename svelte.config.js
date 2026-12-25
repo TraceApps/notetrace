@@ -18,4 +18,10 @@ export default {
     runes: false,
     compatibility: { componentApi: 4 },
   },
+  vitePlugin: {
+    // The router is written with runes.
+    dynamicCompileOptions({ filename }) {
+      if (filename.includes('/node_modules/svelte-spa-router/')) return { runes: true };
+    },
+  },
 };

@@ -2,7 +2,7 @@
   import { fly, fade } from 'svelte/transition';
   import { cubicOut } from 'svelte/easing';
   import { flip } from 'svelte/animate';
-  import { location } from 'svelte-spa-router';
+  import { location } from '../../lib/router.js';
   import { goTab } from '../../lib/tab-nav.js';
   import { _ } from 'svelte-i18n';
   import { createEventDispatcher, onMount, onDestroy, tick } from 'svelte';

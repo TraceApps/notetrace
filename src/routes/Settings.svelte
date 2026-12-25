@@ -22,7 +22,8 @@
   // Sheet) and the shared CSS descendants need via :global.
 
   import { onMount, tick, afterUpdate, onDestroy } from 'svelte';
-  import { push, querystring } from 'svelte-spa-router';
+  import { push } from 'svelte-spa-router';
+  import { querystring } from '../lib/router.js';
   import { _ } from 'svelte-i18n';
   import { slide, fade } from 'svelte/transition';
 

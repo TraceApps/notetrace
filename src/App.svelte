@@ -7,7 +7,8 @@
   import { cubicOut } from 'svelte/easing';
   import { portal } from './lib/portal.js';
   import { handleBack } from './lib/back-stack.js';
-  import Router, { location, push, replace } from 'svelte-spa-router';
+  import Router, { push, replace } from 'svelte-spa-router';
+  import { location } from './lib/router.js';
   import { HOME_TAB, isHomeTab, trackTabDepth } from './lib/tab-nav.js';
 
   import BottomNav from './components/layout/BottomNav.svelte';

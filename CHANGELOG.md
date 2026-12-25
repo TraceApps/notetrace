@@ -15,7 +15,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ### Changed
 
 - **Switching text to a checklist also removes `•` bullets**, not just `-`, `*`, `+` and numbers.
-- **The web app and server run on current versions of their main components**, including Svelte 5.63, Vite 8, the note editor, the PDF viewer, Express and SQLite. The browsers and Android versions NoteTrace opens in stay the same.
+- **The web app and server run on current versions of their main components**, including Svelte 5.63, Vite 8, the note editor, the PDF viewer, Express, SQLite, the page router and email. The browsers and Android versions NoteTrace opens in stay the same.
+- **The Strong password policy catches more easy passwords**, such as one made from your own name, or a date. It applies when someone chooses a new password; existing ones keep working.
 
 ### Fixed
 

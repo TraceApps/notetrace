@@ -10,7 +10,8 @@
    */
   import { onMount, onDestroy, tick, afterUpdate } from 'svelte';
   import { slide, fly, fade } from 'svelte/transition';
-  import { location, querystring, replace as replaceRoute } from 'svelte-spa-router';
+  import { replace as replaceRoute } from 'svelte-spa-router';
+  import { location, querystring } from '../lib/router.js';
   import { _ } from 'svelte-i18n';
   import { bannerStyle } from '../stores/settings.js';
   import { NoteApi } from '../lib/api.js';
