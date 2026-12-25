@@ -7,11 +7,83 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+---
+
+## [1.2.0] - 2026-12-25
+
+Minor release. Big themes: a demo you can try in the browser, tables and Read Only notes, more ways for Trace to help while you write, two-step sign-in, a public API for adding notes, a watch app that works without a server, an Android app that connects over plain HTTP at home, and a long round of sync, sign-in and security fixes.
+
+> **Upgrade note.** Pull the new server image and update both the phone and the watch app. Most installs need nothing else. Four things to know:
+>
+> - **NoteTrace inside a dashboard** (Homarr, Organizr, Home Assistant) shows blank until you set `FRAME_ANCESTORS` to the dashboard's address.
+> - **If saving fails with "This change came from a page on another address"**, set `PUBLIC_URL` to the address you open NoteTrace at. See [If changes are refused](https://traceapps.github.io/docs/getting-started/reverse-proxy/#cross-site-refused).
+> - **Behind a sign-in proxy** (Authelia, an Authentik outpost, VoidAuth, Cloudflare Access), let `/api/` through for the Android app. See [The Android app behind a sign-in proxy](https://traceapps.github.io/docs/getting-started/reverse-proxy/#android-behind-a-login).
+> - **Running from source** now needs Node 24.
+
+### Added
+
+- **A demo in your browser.** Try NoteTrace with sample notes at [traceapps.github.io/notetrace](https://traceapps.github.io/notetrace/), no install or account needed. Your changes stay in that browser. Sharing, sync, Trace and server settings aren't included.
+- **Tables in text notes** ([#26](https://github.com/TraceApps/notetrace/issues/26)). Add one from the formatting bar or with `/table`; Tab moves between cells, and the bar adds and deletes rows and columns. They're saved as Markdown, and a note that already had a table no longer loses it on the next edit. Thanks @harikiran-lab for the request.
+- **Read Only notes** ([#30](https://github.com/TraceApps/notetrace/issues/30)). Turn it on in More Options and a note opens for reading: you can still copy, follow links and tick items, and Edit unlocks it for one visit. Trace and MCP agents leave it alone. Thanks @harikiran-lab for the request.
+- **Expand and Custom Instruction in Ask Trace** ([#23](https://github.com/TraceApps/notetrace/issues/23)). Expand turns short notes into full sentences, and Custom Instruction does what you type ("Translate to Spanish"). You see the result first, and the old text stays in version history. Thanks @harikiran-lab for the request.
+- **Two-step sign-in.** Settings > Profile can ask for a code from an authenticator app after your password, in the browser and the Android app, with ten recovery codes for a lost phone. [Guide](https://traceapps.github.io/docs/auth/two-step/)
+- **A public API for adding notes and tasks** ([#42](https://github.com/TraceApps/notetrace/issues/42)). A token with the new `notes:create` scope lets another app, such as an email client or an automation, add a note or a task and do nothing else. Thanks @harikiran-lab for the proposal. [Guide](https://traceapps.github.io/docs/notetrace/public-api/)
+- **The watch works without a server.** With the phone in Local mode, the watch reads your notes and reminders from the phone and saves ticks, spoken notes and finished reminders there. It also updates itself to the phone's release while charging. Thanks @wretchedxx for the idea in LiftTrace.
+- **The Android app connects over plain HTTP to a server on your own network.** Enter an address such as `http://192.168.1.20:3004`, read the warning that the connection isn't encrypted, and choose Connect Anyway. A server elsewhere still needs HTTPS. Thanks @systems-monitor for the request in NutriTrace. [Guide](https://traceapps.github.io/docs/getting-started/lan-http/#the-android-apps)
+- **Paste a picture to start a note** ([#49](https://github.com/TraceApps/notetrace/issues/49)). Press Ctrl+V (⌘V on a Mac) on the notes page and a new note opens with the picture attached; you can paste one into Trace's message box too. Thanks @DavidPerezIngeniero for the request, and @librarian for the Trace part.
+- **Right-to-left writing** ([#21](https://github.com/TraceApps/notetrace/issues/21)). Arabic and Hebrew lines, and lines mixing them with English, read the right way in notes, checklists, cards, public links, printing and Trace's chat. Thanks @mmBesar for the request.
+- **Defaults for Everyone.** An admin can pick the language, date format and time format that anyone who hasn't chosen their own starts with, in Settings > Users or with `DEFAULT_*` environment variables. Without one, each device's region decides. Thanks @stupleb for the idea.
+
+### Changed
+
+- **Trace's model lists are current.** Claude Sonnet 5.6, Opus 5.6 and Fable 5.2 are added. GPT-4o and GPT-4o mini leave the list: OpenAI shuts them down on January 14, 2027, so anyone still on one is moved to GPT-6 Luna, the replacement OpenAI names. Any other model you already chose keeps working.
+- **Trace shows what it did.** Each reply lists the steps it took, with how many items each one touched and any that failed. A step the model only wrote out as text is no longer shown as if it were the answer. Thanks @Neliel999 for the report in CookTrace.
+- **Creating an API token asks for your password**, and new tokens can expire: 30 days, 90 days (the default), 1 year or No Expiry. Tokens you already have keep working.
+
 ### Fixed
 
-- **On a phone, the line you're typing stays in view.** Once a note or a checklist filled the screen, new lines went in behind the toolbar, and in a browser where the keyboard covers the page, behind the keyboard too. The text now ends where the toolbar starts.
-- **The Android app stays clear of the status and navigation bars, and of the keyboard.** On Android 15 or later with an older Android System WebView, the top of each screen sat under the clock and battery icons, the bottom under the navigation bar, and the keyboard covered the field being typed in. The keyboard plugin was undoing the part of the app that keeps clear of them. With a current one, a long note pushed its own Back, title and pin under the clock while you typed.
-- **The clock and battery icons stay readable in the Android app.** When the phone switched between light and dark with the app open, or the app was set to the other theme, they were black on dark or white on light until the app restarted. They now follow the theme the app is showing.
+- **Sync keeps the newest edit of each part of a note, not of the whole note.** Renaming a note on the web and ticking something on the phone before it synced used to put the old name back, and an offline edit could be dropped entirely. Titles, text, labels, checklist items and settings now each keep their own newest change, on the web, Android and the watch.
+- **A server that stops answering counts as no connection within seconds.** On hotel Wi-Fi or a weak signal, the web app could sit on an empty page for minutes and lose the note you were writing. It now opens with your notes, and new edits wait to be sent.
+- **Restoring a backup restores the phones too.** Notes, labels and items made after the backup stayed on connected phones; now they go.
+- **Scheduled backups run in your time zone and are named in it** ([#44](https://github.com/TraceApps/notetrace/issues/44)). Thanks @marinierb for the report.
+- **Tasks Due notifications work on Android** ([#46](https://github.com/TraceApps/notetrace/pull/46)). They arrive at the time you set, and tapping one opens Tasks. Thanks @khivus for the fix.
+- **Back in the Android app does what you expect.** It goes one step inside a tab, then to Notes, then offers to exit, instead of walking through every tab you had opened. Thanks @sreich for the report in CookTrace.
+- **The Android app stays clear of the system bars and the keyboard.** On newer Android versions the top of each screen could sit under the clock and the keyboard could cover what you were typing; the clock and battery icons also stay readable when the theme changes.
+- **Home screen shortcuts open in the running app** instead of restarting it, so nothing waiting to save is lost.
+- **Single sign-on works in more setups.**
+  - Providers that sign with ES256 or EdDSA, such as Kanidm ([#47](https://github.com/TraceApps/notetrace/issues/47), thanks @bonsairobo).
+  - The Android app with Brave, and with an older Android System WebView.
+  - The Android app behind a sign-in proxy, which now says what's in the way ([#36](https://github.com/TraceApps/notetrace/issues/36), thanks @harikiran-lab).
+- **NoteTrace installs and updates behind a sign-in proxy** ([#37](https://github.com/TraceApps/notetrace/pull/37)). A reload after an update brings the new version at once, and an ended proxy session opens its sign-in page. Thanks @harikiran-lab for the fix.
+- **The Android app says when a reverse proxy blocks it** ([#48](https://github.com/TraceApps/notetrace/issues/48)). Some proxies, Cosmos Cloud by default, remove headers the app needs, and signing in looped. The app now says what to change, and the sign-in page has **Use a different server**. Thanks @Sinnertje for the report.
+- **Trace gives fuller, more dependable answers.**
+  - It can go through all your notes instead of stopping at "Too many tool call rounds" ([#34](https://github.com/TraceApps/notetrace/issues/34)), and long replies are no longer cut off ([#32](https://github.com/TraceApps/notetrace/pull/32)). Thanks @harikiran-lab.
+  - An empty reply, a model stuck on one lookup, a reply stopped by the provider's safety check, or a wrong server key each says so. Thanks @jsapede for two of the reports.
+  - Newer Claude models that think before they answer work through long requests, and in reading the text in a picture.
+  - Models that answer in content blocks, such as Mistral 5 Flash, show their text. Thanks @knew3be for the report in NutriTrace and @BalderSKY for the fix.
+  - It connects the first time its settings are filled in, with or without `/v1` in the address ([#18](https://github.com/TraceApps/notetrace/issues/18), thanks @harikiran-lab).
+  - Ask Trace keeps its answer when you click elsewhere ([#35](https://github.com/TraceApps/notetrace/issues/35), thanks @harikiran-lab).
+- **Popups open on top, and Escape closes one at a time** ([#39](https://github.com/TraceApps/notetrace/pull/39)). The reminder's calendar used to open underneath it. Titles on page banners are also readable on every accent and theme. Thanks @harikiran-lab for the fix.
+- **On a phone, the line you're typing stays in view** instead of going behind the toolbar.
+- **Pasting cells from a spreadsheet pastes the text**, not a picture of it as well.
+- **Evernote exports and Blinko backups can be picked in the Android app.** Thanks @sreich for the report in CookTrace.
+- **A site that closes the connection early no longer restarts the server.** Thanks @devoid1 for the report in CookTrace.
+- **Settings > Email can be edited again once the SMTP variables are removed.** Thanks @stupleb for the fix.
+
+### Translations
+
+- **NoteTrace can now be translated in the browser on [Weblate](https://hosted.weblate.org/projects/notetrace/)**, no coding needed. Spanish and Estonian are under way, thanks to David Pérez Carmona and Priit Jõerüüt.
+
+### Security
+
+- **Other sites can no longer act through your browser.** The server refuses changes that come from a page on another address, only accepts its own exact address instead of any that contained its name, and can't be shown inside another site's frame. A link from another site can no longer save a note or start a recording by itself.
+- **Tokens and keys saved in Settings are stored encrypted**, and the ones only the server uses never reach the app. Thanks @stupleb for raising it.
+- **Changing your password signs out your other devices**, and Settings > Profile has a new **Sign Out Everywhere**. Linking a sign-in provider now asks for your password first.
+- **Someone you share a note with can't rewrite links in your other notes.** Renaming a shared note could change link text in notes that were never shared with them.
+- **Exports and backups opened in a browser tab are no longer kept by the installed app**, where the next account on that browser could have opened them.
+- **The server log hides keys and passwords** in the addresses it writes down.
+- **The Docker image runs on Node 24.** Node 20 no longer gets security fixes. Thanks @mahfuz-rahman007 for the report.
+- **Dependency updates.** On the server, undici 8.12.4, multer 2.5.0, body-parser 2.4.0, zod 4.6.7 and cross-spawn 7.1.2 close high-severity advisories, and nodemailer 10.5.0, hono 4.13.28, fast-uri 3.1.9 and ip-address 10.7.6 close moderate and low ones. vite 7.3.8 (critical, only for a development server open to the network) and tar (high) are build tools that never run in the server or the apps. `npm audit` reports 0 vulnerabilities in what the app and the server run; two moderate ones, in glob and minimatch, are left in tools used only to build it, until the package that brings them in moves to the fixed versions.
 
 ---
 
@@ -108,11 +180,11 @@ A dev pre-release of the 1.2.0 minor. The watch works with the phone in Local mo
 
 A dev pre-release of the 1.2.0 minor. A public API for adding notes and tasks, backups on your own clock, and a round of security fixes.
 
-> **Upgrade note.** Pull the new server image. If you show NoteTrace inside a dashboard (Homarr, Organizr, Home Assistant), set `FRAME_ANCESTORS` to the dashboard's address or it shows blank. If saving anything fails with "This change came from a page on another address", set `PUBLIC_URL`: see [If changes are refused](https://github.com/TraceApps/docs/blob/dev/docs/getting-started/reverse-proxy.md#if-changes-are-refused-403-cross_site-cross-site-refused).
+> **Upgrade note.** Pull the new server image. If you show NoteTrace inside a dashboard (Homarr, Organizr, Home Assistant), set `FRAME_ANCESTORS` to the dashboard's address or it shows blank. If saving anything fails with "This change came from a page on another address", set `PUBLIC_URL`: see [If changes are refused](https://traceapps.github.io/docs/getting-started/reverse-proxy/#cross-site-refused).
 
 ### Added
 
-- **A public API for adding notes and tasks** ([#42](https://github.com/TraceApps/notetrace/issues/42), proposed by @harikiran-lab). Any account can make a token with the new `notes:create` scope (Settings > API Tokens, now under Integrations) that lets another app, such as an email client or an automation, add a note or a task with `POST /api/v1/notes`, and nothing else. Tasks can carry due dates and a reminder, a source link is written into the note, and an `Idempotency-Key` makes retries safe. See [Public REST API](https://github.com/TraceApps/docs/blob/dev/docs/notetrace/public-api.md).
+- **A public API for adding notes and tasks** ([#42](https://github.com/TraceApps/notetrace/issues/42), proposed by @harikiran-lab). Any account can make a token with the new `notes:create` scope (Settings > API Tokens, now under Integrations) that lets another app, such as an email client or an automation, add a note or a task with `POST /api/v1/notes`, and nothing else. Tasks can carry due dates and a reminder, a source link is written into the note, and an `Idempotency-Key` makes retries safe. See [Public REST API](https://traceapps.github.io/docs/notetrace/public-api/).
 
 ### Fixed
 
