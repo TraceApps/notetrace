@@ -206,7 +206,7 @@ Schema migrates on startup. Images are multi-arch (linux/amd64 + linux/arm64).
 
 ## Tech stack
 
-Svelte 5 (compat mode) + Vite 7 PWA · Capacitor 8 Android · Node.js + Express 5 + better-sqlite3 · JWT httpOnly cookies + OIDC 1.0 (PKCE + state + nonce) · multi-arch Docker via GitHub Actions → GHCR + Docker Hub.
+Svelte 5 (compat mode) + Vite 8 PWA · Capacitor 8 Android · Node.js + Express 5 + better-sqlite3 · JWT httpOnly cookies + OIDC 1.0 (PKCE + state + nonce) · multi-arch Docker via GitHub Actions → GHCR + Docker Hub.
 
 ---
 

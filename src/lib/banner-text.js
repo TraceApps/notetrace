@@ -21,10 +21,13 @@ export const KEEP_WHITE_AT = 4;
 /** [r, g, b, a] from #rgb, #rrggbb or rgb()/rgba(), or null. */
 export function parseColor(value) {
   const s = String(value || '').trim();
-  let m = s.match(/^#([0-9a-f]{3})$/i);
-  if (m) return [...m[1]].map(c => parseInt(c + c, 16)).concat(1);
-  m = s.match(/^#([0-9a-f]{6})$/i);
-  if (m) return [0, 2, 4].map(i => parseInt(m[1].slice(i, i + 2), 16)).concat(1);
+  // #rgb, #rgba, #rrggbb or #rrggbbaa: a minified stylesheet writes rgba() as hex too.
+  let m = s.match(/^#([0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i);
+  if (m) {
+    const h = m[1].length < 6 ? [...m[1]].map(c => c + c).join('') : m[1];
+    const [r, g, b, a = 255] = h.match(/../g).map(x => parseInt(x, 16));
+    return [r, g, b, a / 255];
+  }
   m = s.match(/^rgba?\(([^)]+)\)$/i);
   if (m) {
     const parts = m[1].split(/[\s,/]+/).filter(Boolean).map(Number);

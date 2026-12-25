@@ -6,7 +6,7 @@ house conventions that aren't obvious from reading the source.
 
 ## Stack
 
-- **Frontend:** Svelte 4 (compat mode on Svelte 5 runtime), Vite,
+- **Frontend:** Svelte 5 (compat mode), Vite 8,
   svelte-spa-router v4 (hash routing)
 - **Server:** Node + Express 5, better-sqlite3
 - **Mobile:** PWA + Capacitor 8 (Android)

@@ -992,7 +992,7 @@
           <span class="material-symbols-rounded">check_box</span>
         </button>
         {#if canRecordVoice}
-          <button class="capture-icon" on:click={newVoiceNote} title={$_('notes.new_voice_note')} aria-label={$_('notes.new_voice_note')}>
+          <button class="capture-icon" on:click={() => newVoiceNote()} title={$_('notes.new_voice_note')} aria-label={$_('notes.new_voice_note')}>
             <span class="material-symbols-rounded">mic</span>
           </button>
         {/if}
@@ -1395,8 +1395,8 @@
     display: flex; align-items: center; gap: 2px;
     border-radius: var(--radius-lg);
     background: var(--glass-surface);
-    backdrop-filter: blur(24px) saturate(180%);
     -webkit-backdrop-filter: blur(24px) saturate(180%);
+    backdrop-filter: blur(24px) saturate(180%);
     border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--border));
     box-shadow: var(--shadow-lg), 0 0 0 4px var(--accent-dim);
   }
@@ -1555,7 +1555,7 @@
     .fpill-text { max-width: 96px; }
     .recent-bar { justify-content: flex-start; }
     /* Fades at the edge say there's more to scroll. */
-    .recent-scroll { mask-image: linear-gradient(90deg, #000 85%, transparent); -webkit-mask-image: linear-gradient(90deg, #000 85%, transparent); padding-right: 16px; }
+    .recent-scroll { -webkit-mask-image: linear-gradient(90deg, #000 85%, transparent); mask-image: linear-gradient(90deg, #000 85%, transparent); padding-right: 16px; }
   }
   :global(.pop-panel.sheet) :global(.fm) { width: 100%; }
   /* Choice chips (the list layout's Group By). */
@@ -1635,7 +1635,7 @@
   :global(.fab-scrim) {
     position: fixed; inset: 0; z-index: 430;
     background: color-mix(in srgb, var(--bg) 70%, transparent);
-    backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
+    -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px);
   }
   :global(.fab-menu) {
     position: fixed; z-index: 431;

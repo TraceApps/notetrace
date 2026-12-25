@@ -206,7 +206,7 @@
   .pn-items li { display: flex; align-items: flex-start; gap: 10px; padding: 6px 0; font-size: 16px; line-height: 1.5; overflow-wrap: anywhere; min-width: 0; }
   /* Same boxes as the editor's task lists, never greyed out as disabled. */
   .pn-items input {
-    appearance: none; -webkit-appearance: none; margin: 4px 0 0; flex-shrink: 0;
+    -webkit-appearance: none; appearance: none; margin: 4px 0 0; flex-shrink: 0;
     width: 18px; height: 18px; border-radius: 5px;
     border: 2px solid var(--text-3); background: transparent; display: grid; place-content: center;
   }

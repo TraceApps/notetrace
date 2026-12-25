@@ -78,8 +78,8 @@
   .sheet-backdrop {
     position: fixed; inset: 0;
     background: var(--overlay);
-    backdrop-filter: var(--backdrop-blur);
     -webkit-backdrop-filter: var(--backdrop-blur);
+    backdrop-filter: var(--backdrop-blur);
     /* Above CookLogDialog (130), ActionSheet (120), and Dialog (150)
        so a Sheet launched from inside a modal (e.g. DateInput's
        calendar picker) actually appears on top of the modal. */

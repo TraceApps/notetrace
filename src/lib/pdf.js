@@ -14,9 +14,10 @@ import { EXTRACTED_TEXT_MAX_CHARS } from './file-kinds.js';
 let _lib = null;
 async function lib() {
   if (!_lib) {
+    // The legacy build brings the newer methods older browsers and Android WebViews lack.
     const [pdfjs, worker] = await Promise.all([
-      import('pdfjs-dist/build/pdf.min.mjs'),
-      import('pdfjs-dist/build/pdf.worker.min.mjs?url'),
+      import('pdfjs-dist/legacy/build/pdf.min.mjs'),
+      import('pdfjs-dist/legacy/build/pdf.worker.min.mjs?url'),
     ]);
     pdfjs.GlobalWorkerOptions.workerSrc = worker.default;
     _lib = pdfjs;

@@ -400,8 +400,8 @@
        sidebar panel, with a heavy blur and saturation boost so the page
        content reads as background texture. */
     background: rgba(0, 0, 0, 0.55);
-    backdrop-filter: blur(28px) saturate(180%);
     -webkit-backdrop-filter: blur(28px) saturate(180%);
+    backdrop-filter: blur(28px) saturate(180%);
     z-index: 100;
   }
 

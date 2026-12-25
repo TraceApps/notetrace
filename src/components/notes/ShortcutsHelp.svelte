@@ -96,7 +96,7 @@
   .sh-backdrop {
     position: fixed; inset: 0; z-index: 500;
     background: rgba(0, 0, 0, 0.5);
-    backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px);
     display: flex; align-items: center; justify-content: center; padding: 16px;
   }
   .sh-panel {

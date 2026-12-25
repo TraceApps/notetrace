@@ -80,7 +80,7 @@
     padding: 13px 16px 13px 18px;
     background: transparent;
     transition: background 160ms ease;
-    user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+    -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
     outline: none;
   }
   /* Rows are separated by hairlines, not boxes. */

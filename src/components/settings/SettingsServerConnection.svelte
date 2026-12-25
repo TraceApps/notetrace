@@ -729,8 +729,8 @@
   .merge-overlay {
     position: fixed; inset: 0;
     background: var(--overlay, rgba(0, 0, 0, 0.55));
-    backdrop-filter: var(--backdrop-blur, blur(8px));
     -webkit-backdrop-filter: blur(8px);
+    backdrop-filter: var(--backdrop-blur, blur(8px));
     z-index: 200;
     display: flex;
     align-items: center;

@@ -536,7 +536,7 @@
     position: fixed; inset: 0; z-index: 3000;
     display: flex; flex-direction: column;
     background: #0e0f13; color: #f1f1f4;
-    user-select: none; -webkit-user-select: none;
+    -webkit-user-select: none; user-select: none;
   }
   .dw-bar {
     display: flex; align-items: center; gap: 4px; flex-shrink: 0;

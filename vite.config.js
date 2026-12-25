@@ -40,10 +40,13 @@ export default defineConfig({
     }
   },
   build: {
+    // The oldest browsers and Android WebViews NoteTrace opens in. Set here so
+    // a Vite update can't raise it on its own (Vite 8's own default does).
+    target: ['chrome107', 'edge107', 'firefox104', 'safari16'],
     // Main bundle was past the 500KB warning at v0.1.0; manualChunks
     // peels third-party libs into their own async chunks so the
     // initial paint downloads only what the start page needs.
-    rollupOptions: {
+    rolldownOptions: {
       output: {
         manualChunks(id) {
           if (id.includes('node_modules/jszip')) return 'jszip';

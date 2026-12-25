@@ -500,7 +500,7 @@
   .tiptap-host :global(.tiptap-body li[data-checked] > label) { flex: 0 0 auto; margin-top: 0.28em; user-select: none; }
   .tiptap-host :global(.tiptap-body li[data-checked] > div) { flex: 1; min-width: 0; }
   .tiptap-host :global(.tiptap-body li[data-checked] input[type="checkbox"]) {
-    appearance: none; -webkit-appearance: none; margin: 0; cursor: pointer;
+    -webkit-appearance: none; appearance: none; margin: 0; cursor: pointer;
     width: 1.15em; height: 1.15em; border-radius: 0.3em;
     border: 2px solid var(--text-3); background: transparent; display: grid; place-content: center;
     transition: background var(--dur-fast), border-color var(--dur-fast);
@@ -515,7 +515,7 @@
   .tiptap-host :global(.tiptap-body li[data-checked="true"] > div) { color: var(--text-3); text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--text-3) 70%, transparent); }
   .tiptap-host :global(.tiptap-body mark) {
     background: color-mix(in srgb, #FFD54F 45%, transparent); color: inherit;
-    border-radius: 0.2em; padding: 0 0.1em; box-decoration-break: clone; -webkit-box-decoration-break: clone;
+    border-radius: 0.2em; padding: 0 0.1em; -webkit-box-decoration-break: clone; box-decoration-break: clone;
   }
   .tiptap-host :global(.tiptap-body blockquote) {
     padding-inline-start: 12px;

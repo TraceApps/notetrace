@@ -317,7 +317,7 @@
     background: var(--surface-2); border: 1px solid var(--border);
     border-radius: var(--radius-sm); padding: 7px 10px;
     color: var(--text-1); font-size: 13px;
-    appearance: none; -webkit-appearance: none; cursor: pointer;
+    -webkit-appearance: none; appearance: none; cursor: pointer;
   }
   .select.sel-sm { height: 36px; }
   .perm-ok { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; color: var(--accent); white-space: nowrap; }

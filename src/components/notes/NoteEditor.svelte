@@ -1885,8 +1885,8 @@
   .editor-backdrop {
     position: fixed; inset: 0; z-index: 200;
     background: rgba(0, 0, 0, 0.55);
-    backdrop-filter: blur(20px) saturate(160%);
     -webkit-backdrop-filter: blur(20px) saturate(160%);
+    backdrop-filter: blur(20px) saturate(160%);
     display: flex; align-items: flex-start; justify-content: center;
     padding: max(48px, 7vh) 16px 32px;
   }
@@ -1962,8 +1962,8 @@
     border-top-color: color-mix(in srgb, var(--note-glow, var(--accent)) 25%, var(--note-border));
     box-shadow: 0 -8px 24px -16px rgba(0, 0, 0, 0.6);
     z-index: 5;
-    backdrop-filter: blur(24px) saturate(180%);
     -webkit-backdrop-filter: blur(24px) saturate(180%);
+    backdrop-filter: blur(24px) saturate(180%);
   }
   .bar-actions { display: flex; flex-wrap: nowrap; gap: 2px; min-width: 0; }
   .spacer { flex: 1; }

@@ -15,10 +15,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ### Changed
 
 - **Switching text to a checklist also removes `•` bullets**, not just `-`, `*`, `+` and numbers.
+- **The web app and server run on current versions of their main components**, including Svelte 5.63, Vite 8, the note editor, the PDF viewer, Express and SQLite. The browsers and Android versions NoteTrace opens in stay the same.
 
 ### Fixed
 
 - **Undoing a deleted item keeps the order you dragged.** The list went back to its earlier order on screen until you reopened the note.
+- **PDFs open on older browsers and Android phones.** Where the browser or Android's web view was a few versions behind, a PDF had no preview picture, couldn't be searched, and the viewer said it couldn't be shown.
+- **The microphone on the Capture a thought bar starts recording right away.** It opened the recorder and waited for a second click on Record.
 
 ---
 

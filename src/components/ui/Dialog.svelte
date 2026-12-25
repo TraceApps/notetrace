@@ -74,8 +74,8 @@
   .dialog-backdrop {
     position: fixed; inset: 0;
     background: var(--overlay);
-    backdrop-filter: var(--backdrop-blur);
     -webkit-backdrop-filter: var(--backdrop-blur);
+    backdrop-filter: var(--backdrop-blur);
     /* Above Sheet (200) so a confirm-dialog raised from inside an open
        sheet (e.g. Delete on a Pantry item) is actually visible. The
        prior 150 caused the confirm to render under the sheet. */

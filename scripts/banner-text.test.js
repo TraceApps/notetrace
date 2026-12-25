@@ -20,6 +20,9 @@ test('colors are read as the browser gives them', () => {
   assert.deepEqual(parseColor('#fff'), [255, 255, 255, 1]);
   assert.deepEqual(parseColor('rgba(18, 20, 26, 0.88)'), [18, 20, 26, 0.88]);
   assert.deepEqual(parseColor('rgb(1 2 3)'), [1, 2, 3, 1]);
+  // A minified stylesheet writes rgba() as hex.
+  assert.deepEqual(parseColor('#12141ae0').map(v => +v.toFixed(2)), [18, 20, 26, 0.88]);
+  assert.deepEqual(parseColor('#0008').map(v => +v.toFixed(2)), [0, 0, 0, 0.53]);
   assert.equal(parseColor(''), null);
   assert.equal(pick('', '', LIGHT_THEME), LIGHT, 'nothing to go on: white, as before');
 });

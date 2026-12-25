@@ -293,8 +293,8 @@
     cursor: pointer;
     /* start, not left: an Arabic title or line (dir="auto") lines up on the right. */
     text-align: start;
-    user-select: none;
     -webkit-user-select: none;
+    user-select: none;
     -webkit-touch-callout: none;
     isolation: isolate;
     transition:
