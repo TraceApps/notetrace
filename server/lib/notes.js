@@ -11,7 +11,7 @@
  * Every function takes the signed-in user id `u` (null in single-user
  * mode). A note belongs to its owner (notes.user_id) and can be shared
  * with other accounts through note_members:
- *   - 'edit' members change the title, body, color, and checklist
+ *   - 'edit' members change the title, body, color, Read Only, and checklist
  *   - 'view' members only read it
  *   - pin, archive, and labels are personal to each person
  *   - reminders, trash, and permanent delete stay with the owner
@@ -165,6 +165,7 @@ function _hydrate(rows, u) {
       body_md: r.body_md,
       kind: r.kind,
       color: r.color,
+      read_only: !!r.read_only,
       pinned: !!(member ? r.m_pinned : r.pinned),
       in_tasks: !!(member ? r.m_in_tasks : r.in_tasks),
       archived: !!(member ? r.m_archived : r.archived),
@@ -250,9 +251,11 @@ export function listNotes(u, { view = 'notes', labelId = null, q = '', kind = nu
     where.push('notes_fts MATCH ?');
     args.push(match);
   }
-  const order = view === 'notes' ? `${pinned} DESC, n.updated_at DESC`
-    : view === 'reminders' ? 'n.reminder_at ASC'
-    : 'n.updated_at DESC';
+  // Ties go by id, so the same list always comes in the same order (Trace
+  // pages through it, TraceApps/notetrace#34; imported notes share a time).
+  const order = view === 'notes' ? `${pinned} DESC, n.updated_at DESC, n.id DESC`
+    : view === 'reminders' ? 'n.reminder_at ASC, n.id DESC'
+    : 'n.updated_at DESC, n.id DESC';
   return _hydrate(_selectNotes(u, { join, where, args, joinArgs, order }), u);
 }
 
@@ -417,11 +420,11 @@ export const createNote = db.transaction((u, data = {}) => {
   const ts = now();
   const kind = NOTE_KINDS.has(data.kind) ? data.kind : 'text';
   const info = db.prepare(
-    `INSERT INTO notes (user_id, title, body_md, kind, color, pinned, archived, in_tasks,
+    `INSERT INTO notes (user_id, title, body_md, kind, color, pinned, archived, in_tasks, read_only,
                         reminder_at, reminder_rrule, reminder_tz, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   ).run(u, _cleanTitle(data.title), kind === 'text' ? _cleanBody(data.body_md) : '',
-        kind, _cleanColor(data.color), data.pinned ? 1 : 0, data.archived ? 1 : 0, data.in_tasks ? 1 : 0,
+        kind, _cleanColor(data.color), data.pinned ? 1 : 0, data.archived ? 1 : 0, data.in_tasks ? 1 : 0, data.read_only ? 1 : 0,
         _cleanReminderAt(data.reminder_at), _cleanRepeat(data.reminder_rrule), _cleanTz(data.reminder_tz), ts, ts);
   const id = Number(info.lastInsertRowid);
   if (kind === 'checklist' && Array.isArray(data.items)) {
@@ -435,9 +438,15 @@ export const createNote = db.transaction((u, data = {}) => {
 });
 
 /** Partial update. Only fields present in `patch` change. */
-export const updateNote = db.transaction((u, id, patch = {}) => {
+export const updateNote = db.transaction((u, id, patch0 = {}) => {
   const access = noteAccess(u, id);
   if (!access) return null;
+  // Links only (closing the editor): [[links]] follow a rename from the
+  // title the editor opened with to the note's title as it is now, and no
+  // title is written, so a rename made elsewhere since the editor last
+  // saved stays. A server from before ignores links_only and writes the
+  // title it is sent, as it always did.
+  const patch = _linksOnly(patch0);
   if (access.role !== 'owner') return _updateAsMember(u, access, patch);
   const row = access.row;
   const sets = [];
@@ -452,6 +461,7 @@ export const updateNote = db.transaction((u, id, patch = {}) => {
   if ('color' in patch)   { sets.push('color = ?');   args.push(_cleanColor(patch.color)); }
   if ('pinned' in patch)  { sets.push('pinned = ?');  args.push(patch.pinned ? 1 : 0); }
   if ('in_tasks' in patch) { sets.push('in_tasks = ?'); args.push(patch.in_tasks ? 1 : 0); }
+  if ('read_only' in patch) { sets.push('read_only = ?'); args.push(patch.read_only ? 1 : 0); }
   if ('archived' in patch) {
     sets.push('archived = ?'); args.push(patch.archived ? 1 : 0);
     if (patch.archived) { sets.push('pinned = 0'); }
@@ -470,10 +480,19 @@ export const updateNote = db.transaction((u, id, patch = {}) => {
   if (sets.length) {
     db.prepare(`UPDATE notes SET ${sets.join(', ')}, updated_at = ? WHERE id = ?`).run(...args, ts, id);
   }
-  if (Array.isArray(patch.labels)) _setLabels(u, id, patch.labels, ts);
+  if (Array.isArray(patch.labels)) _setLabels(u, id, _labelsWanted(u, id, patch), ts);
   if ('title' in patch && patch.rename_links !== false) _renameLinks(row.user_id, id, patch.rename_links_from != null ? _cleanTitle(patch.rename_links_from) : row.title, _cleanTitle(patch.title), ts);
+  if (patch.links_from != null) _renameLinks(row.user_id, id, _cleanTitle(patch.links_from), row.title, ts);
   return getNote(u, id);
 });
+
+// A links-only patch: no title, and the rename to follow (links_from).
+function _linksOnly(patch) {
+  const { links_from: _own, ...p } = patch || {};
+  if (p.links_only !== true || p.rename_links_from == null) return p;
+  const { title: _t, rename_links_from: from, links_only: _l, ...rest } = p;
+  return { ...rest, links_from: from };
+}
 
 // A member's patch: pin, archive, and labels are theirs; content changes
 // need 'edit'; reminders and trash aren't theirs to change.
@@ -502,10 +521,16 @@ function _updateAsMember(u, { row, role, member }, patch) {
     if ('title' in patch)   { sets.push('title = ?');   args.push(_cleanTitle(patch.title)); }
     if ('body_md' in patch) { sets.push('body_md = ?'); args.push(_cleanBody(patch.body_md)); }
     if ('color' in patch)   { sets.push('color = ?');   args.push(_cleanColor(patch.color)); }
+    if ('read_only' in patch) { sets.push('read_only = ?'); args.push(patch.read_only ? 1 : 0); }
     if (sets.length) db.prepare(`UPDATE notes SET ${sets.join(', ')}, updated_at = ? WHERE id = ?`).run(...args, ts, id);
-    if ('title' in patch && patch.rename_links !== false) _renameLinks(row.user_id, id, patch.rename_links_from != null ? _cleanTitle(patch.rename_links_from) : row.title, _cleanTitle(patch.title), ts);
+    // A member's rename keeps links to this note working, but only in the
+    // owner's notes this member may edit anyway: any text could be named
+    // (or made the title first) and rewritten across the owner's notes,
+    // ones never shared included (an access audit, after cooktrace#110).
+    if ('title' in patch && patch.rename_links !== false) _renameLinks(row.user_id, id, patch.rename_links_from != null ? _cleanTitle(patch.rename_links_from) : row.title, _cleanTitle(patch.title), ts, u);
+    if (patch.links_from != null) _renameLinks(row.user_id, id, _cleanTitle(patch.links_from), row.title, ts, u);
   }
-  if (Array.isArray(patch.labels)) _setLabels(u, id, patch.labels, ts);
+  if (Array.isArray(patch.labels)) _setLabels(u, id, _labelsWanted(u, id, patch), ts);
   return getNote(u, id);
 }
 
@@ -786,6 +811,19 @@ export const deleteAttachment = db.transaction((u, noteId, uuid) => {
 });
 
 // ── Labels ───────────────────────────────────────────────────────────
+
+// The labels a patch leaves on a note. With labels_from (the set the
+// change was made on), only what it added or took off changes, so a label
+// put on or taken off elsewhere since stays as it is; without it (an app
+// from before), the set it sends.
+function _labelsWanted(u, noteId, patch) {
+  if (!Array.isArray(patch.labels_from)) return patch.labels;
+  const to = new Set(patch.labels.map(Number)), from = new Set(patch.labels_from.map(Number));
+  const current = db.prepare(
+    `SELECT label_id FROM note_labels WHERE note_id = ? AND ${userClause(u)} AND deleted_at IS NULL`
+  ).all(noteId, ...userArgs(u)).map(r => r.label_id);
+  return [...new Set([...current.filter(l => !(from.has(l) && !to.has(l))), ...[...to].filter(l => !from.has(l))])];
+}
 
 function _setLabels(u, noteId, labelIds, ts) {
   const wanted = new Set(labelIds.map(Number).filter(Number.isFinite));
@@ -1076,11 +1114,11 @@ export const importNotes = db.transaction((u, list = []) => {
 
     const reminderAt = _cleanReminderAt(raw.reminder_at);
     const info = db.prepare(
-      `INSERT INTO notes (user_id, title, body_md, kind, color, pinned, archived, in_tasks, trashed_at,
+      `INSERT INTO notes (user_id, title, body_md, kind, color, pinned, archived, in_tasks, read_only, trashed_at,
                           reminder_at, reminder_rrule, reminder_tz, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     ).run(u, title, body, kind, _cleanColor(raw.color),
-          raw.pinned && !raw.archived && !raw.trashed ? 1 : 0, raw.archived ? 1 : 0, kind === 'checklist' && raw.in_tasks ? 1 : 0,
+          raw.pinned && !raw.archived && !raw.trashed ? 1 : 0, raw.archived ? 1 : 0, kind === 'checklist' && raw.in_tasks ? 1 : 0, raw.read_only ? 1 : 0,
           raw.trashed ? ts : null,
           reminderAt, reminderAt ? _cleanRepeat(raw.reminder_rrule) : null, reminderAt ? _cleanTz(raw.reminder_tz) : null,
           created, updated);
@@ -1166,8 +1204,10 @@ export function listBacklinks(u, noteId) {
 /**
  * Renaming a note keeps links to it working: [[Old title]] in the owner's
  * other notes becomes [[New title]]. Other people's notes aren't touched.
+ * `editor`: someone the note is shared with, renaming it; only the owner's
+ * notes they're an edit member of change.
  */
-function _renameLinks(ownerId, noteId, oldTitle, newTitle, ts) {
+function _renameLinks(ownerId, noteId, oldTitle, newTitle, ts, editor = null) {
   const from = String(oldTitle || '').trim();
   const to = String(newTitle || '').trim();
   if (!from || !to || from === to) return 0;
@@ -1177,9 +1217,11 @@ function _renameLinks(ownerId, noteId, oldTitle, newTitle, ts) {
   ).get(ownerId ?? null, noteId, from, to);
   if (clash) return 0;
   const re = new RegExp(`\\[\\[\\s*${_escapeRe(from)}\\s*\\]\\]`, 'gi');
+  const theirs = editor == null ? '' : `AND trashed_at IS NULL AND EXISTS (SELECT 1 FROM note_members nm
+      WHERE nm.note_id = notes.id AND nm.user_id = ? AND nm.role = 'edit' AND nm.deleted_at IS NULL)`;
   const rows = db.prepare(
-    `SELECT id, body_md FROM notes WHERE user_id IS ? AND id != ? AND deleted_at IS NULL AND instr(lower(body_md), lower(?)) > 0`
-  ).all(ownerId ?? null, noteId, from);
+    `SELECT id, body_md FROM notes WHERE user_id IS ? AND id != ? AND deleted_at IS NULL AND instr(lower(body_md), lower(?)) > 0 ${theirs}`
+  ).all(ownerId ?? null, noteId, from, ...(editor == null ? [] : [editor]));
   let changed = 0;
   for (const r of rows) {
     const next = r.body_md.replace(re, () => `[[${to}]]`);

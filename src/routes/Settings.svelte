@@ -29,6 +29,7 @@
   import { currentUser, userMgmtActive } from '../stores/auth.js';
   import { fold } from '../lib/fold.js';
   import { isNative, getServerUrl, resolveAssetUrl } from '../lib/platform.js';
+  import { HIDDEN_SETTINGS, HIDDEN_SETTINGS_NOTE } from '../lib/hidden-settings.js';
   import {
     bannerStyle, disableAnimations, accentColor, appearance,
   } from '../stores/settings.js';
@@ -225,22 +226,22 @@
   // reachable even when the section body isn't mounted — the search
   // runs on the index, before drill-in.
   const SECTION_KEYWORDS = {
-    profile:       ['profile','my profile','account','name','avatar','log out','logout','sign out','password','change password'],
+    profile:       ['profile','my profile','account','name','avatar','log out','logout','sign out','password','change password','two-step sign-in','two-step','two step','2fa','mfa','two-factor','two factor','totp','authenticator','authenticator app','one-time code','recovery code','recovery codes','sign out everywhere','sign out all devices','sign out other devices','other devices','sessions','stolen session'],
     appearance:    ['appearance','theme','dark','light','accent','color','navigation','sidebar','persistent','start page','animations','reduce motion','banner','page banner','force mobile','mobile layout','mobile view','phone layout','narrow layout','auto','foldable','fold','tab bar','bottom bar','icons','rail','navigation style','animation style','style'],
     notes:         ['notes','cards','density','compact','comfortable','dense','card size','note order','label order','sort labels','labels a to z','most used','sort','custom order','drag','reorder','arrange','swipe','gesture','gestures','archive','keyboard','shortcuts','hotkeys','keys','link previews','link preview','previews','tasks','every checklist','checklists in tasks','shopping list','templates','template','new from template','date token','watch','wear','wear os','watch notes','on your watch','pixel watch'],
     regional:      ['regional','date','time','12h','24h','units','energy','kcal','kj','calories','kilojoules','imperial','metric','measurement system','date format','time format','format','language','translation','translations','english','locale'],
-    ai:            ['ai','trace','assistant','provider','model','custom model','model id','api key','chat','claude','openai','gemini','sonnet','opus','haiku','fable','gpt','gpt-6','luna','sol','terra','gemini 3','flash','flash lite','pro preview','base url','artificial intelligence','smart log','smartlog','quick log','voice','dictate','hold to record','mic','voice language','voice input','language','transcribe','transcription','whisper','voice notes','summary','summarize','summarise','recap','read text','ocr','image text','endpoint','completions','chat completions','assistant name','recordings','long recordings','summarize recordings'],
+    ai:            ['ai','trace','assistant','test connection','connection','failed to fetch','cors','address','without','v1','provider','model','custom model','model id','api key','chat','claude','openai','gemini','sonnet','opus','haiku','fable','gpt','gpt-6','luna','sol','terra','gemini 3','flash','flash lite','pro preview','base url','artificial intelligence','smart log','smartlog','quick log','voice','dictate','hold to record','mic','voice language','voice input','language','transcribe','transcription','whisper','voice notes','summary','summarize','summarise','recap','read text','ocr','image text','endpoint','completions','chat completions','assistant name','recordings','long recordings','summarize recordings'],
     cooktrace:     ['cooktrace','cook trace','shopping','shopping list','groceries','grocery','send to cooktrace','integration','integrations','link','unlink','api token','token','base url','traceapps','recipes','remove link','remove','test connection'],
     notifications: ['notifications','reminders','tasks due','task digest','due dates','cook day','thaw','alerts','push','apprise','gotify','ntfy','expiration','expiry','expires','expiring','pantry expiry','digest','weekly summary','shopping nudge','device','this device','browser','permission','browser permission','service','push service','exact','exact times','reminder times','note reminders','time','digest time','notification time'],
     email:         ['email','smtp','mail','password reset','invite','from address','tls','outgoing','send test','test email','recipient','test recipient','connection status','change password','change smtp','invites','user invites'],
     importexport:  ['import','export','google keep','keep','takeout','markdown','obsidian','memos','joplin','blinko','bko','usememos','evernote','enex','zip','migrate','move from','images','trash','keep trash','notebook','notebooks','labels','tags','hashtags','files','markdown files','backup','blinko backup','names'],
     backup:        ['backup','export','import','restore','json','full backup','reset','danger zone','portable','portable export','clear','clear all data','clear data','data','clear settings','schedule','scheduled backup','retention','auto backup','upload','local backup'],
-    users:         ['users','user management','accounts','login','admin','register','invite','strong passwords','password policy','passwords','session','session duration','duration','sign-in','require'],
+    users:         ['users','user management','accounts','login','admin','register','invite','defaults','defaults for everyone','default language','date format','time format','new accounts','regional defaults','everyone','strong passwords','password policy','passwords','session','session duration','duration','sign-in','require','two-step sign-in','require two-step','require for everyone','reset two-step','2fa','mfa','two-factor','authenticator'],
     auth:          ['authentication','auth','sso','single sign-on','single sign on','oidc','openid','authentik','keycloak','authelia','password login','management','user management','required','admin','admin only','provider','providers','active','allow password login'],
-    apitokens:     ['api tokens','api token','personal access token','pat','mcp','model context protocol','claude desktop','cursor','codex','agent','ai agent','bearer token','scopes','revoke token'],
+    apitokens:     ['api tokens','api token','public api','notes:create','personal access token','pat','mcp','model context protocol','claude desktop','cursor','codex','agent','ai agent','bearer token','scopes','revoke token','token expiry','expires','expiry'],
     webhooks:      ['webhooks','webhook','automation','n8n','home assistant','ifttt','push','event','integration','integrations','http post','callback url','signature','hmac','secret'],
     applock:       ['app lock','lock','biometric','fingerprint','face unlock','pin','privacy','security','unlock','notetrace','lock after','timeout','lock timeout'],
-    serverconn:    ['server','connection','sync','connect','disconnect','local mode','offline','standalone','android','native','url','login'],
+    serverconn:    ['server','connection','sync','connect','disconnect','local mode','offline','standalone','android','native','url','login','http','https','plain http','not encrypted','unencrypted','encryption'],
     updates:       ['updates','update','upgrade','version','new version','changelog','release','releases','apk','install','download','check for updates','auto-check','channel','stable','dev','dev-latest','beta','github','server update','docker','compose','docker-compose','check frequency','check interval','how often','hourly','daily','manual','manual only','cadence','banner','notification'],
     diagnostics:   ['diagnostics','logs','verbose','console','export','bug','report','troubleshoot','crash','mode','diagnostic mode','view logs','log level'],
     support:       ['support','donate','donation','sponsor','github sponsors','ko-fi','kofi','tip','star','report a bug','bug','translate','weblate','help'],
@@ -254,6 +255,7 @@
   // the user is currently on so a mid-typing search that doesn't
   // match doesn't make the rail feel like it lost the user's place.
   $: sectionVisible = (query, key) => {
+    if (HIDDEN_SETTINGS.has(key)) return false;
     if (!query) return true;
     if (key === currentSection) return true;
     return (SECTION_KEYWORDS[key] || []).some(kw => kw.includes(query));
@@ -268,7 +270,7 @@
   // getServerUrl() — that value doesn't flip without a full reload.
   $: isNativeLocal = isNative && !getServerUrl();
   // Show admin group when there's a real server with users to manage.
-  $: showAdminGroup = !isNativeLocal && (!$userMgmtActive || $currentUser?.role === 'admin');
+  $: showAdminGroup = !isNativeLocal && !HIDDEN_SETTINGS.has('users') && (!$userMgmtActive || $currentUser?.role === 'admin');
 
   // ── Deep-link search scroll ────────────────────────────────────────────
   // When the user searches on the main page then drills into a section,
@@ -465,7 +467,7 @@
   </button>
 
 
-  <p class="settings-group-label">{$_('settings_page.group.integrations')}</p>
+  {#if !HIDDEN_SETTINGS.has('ai')}<p class="settings-group-label">{$_('settings_page.group.integrations')}</p>{/if}
   <button class="section-toggle" class:hidden={!sectionVisible(settingsQuery, 'ai')} class:active={currentSection === 'ai'} aria-current={currentSection === 'ai' ? 'page' : undefined} on:click={() => toggleSection('ai')}>
     <span class="material-symbols-rounded si">smart_toy</span>
     <span>{$_('settings.ai.section')}</span>
@@ -476,6 +478,14 @@
     <span>{$_('cooktrace.section')}</span>
     <span class="material-symbols-rounded chevron">expand_more</span>
   </button>
+  <!-- Every signed-in account makes its own tokens; only admins get MCP scopes. -->
+  {#if !isNativeLocal && $userMgmtActive && $currentUser}
+    <button class="section-toggle" class:hidden={!sectionVisible(settingsQuery, 'apitokens')} class:active={currentSection === 'apitokens'} aria-current={currentSection === 'apitokens' ? 'page' : undefined} on:click={() => toggleSection('apitokens')}>
+      <span class="material-symbols-rounded si">key</span>
+      <span>{$_('settings.apitokens.section')}</span>
+      <span class="material-symbols-rounded chevron">expand_more</span>
+    </button>
+  {/if}
 
   <p class="settings-group-label">App</p>
   {#if isNative}
@@ -538,11 +548,6 @@
       </button>
     {/if}
     {#if $userMgmtActive && $currentUser?.role === 'admin'}
-      <button class="section-toggle" class:hidden={!sectionVisible(settingsQuery, 'apitokens')} class:active={currentSection === 'apitokens'} aria-current={currentSection === 'apitokens' ? 'page' : undefined} on:click={() => toggleSection('apitokens')}>
-        <span class="material-symbols-rounded si">key</span>
-        <span>{$_('settings.apitokens.section')}</span>
-        <span class="material-symbols-rounded chevron">expand_more</span>
-      </button>
       <button class="section-toggle" class:hidden={!sectionVisible(settingsQuery, 'webhooks')} class:active={currentSection === 'webhooks'} aria-current={currentSection === 'webhooks' ? 'page' : undefined} on:click={() => toggleSection('webhooks')}>
         <span class="material-symbols-rounded si">webhook</span>
         <span>{$_('settings.webhooks.section')}</span>
@@ -563,6 +568,12 @@
     <span>{$_('settings.about.section')}</span>
     <span class="material-symbols-rounded chevron">expand_more</span>
   </button>
+  {#if HIDDEN_SETTINGS_NOTE}
+    <p class="hidden-settings-note">
+      {HIDDEN_SETTINGS_NOTE.text}
+      <a href={HIDDEN_SETTINGS_NOTE.url} target="_blank" rel="noopener">{HIDDEN_SETTINGS_NOTE.link}</a>
+    </p>
+  {/if}
 {/snippet}
 
 <div class="page-shell">
@@ -1012,6 +1023,9 @@
     color: var(--text-3);
     margin: 0;
   }
+  .hidden-settings-note { margin: 0; padding: 16px var(--page-px) 12px; font-size: 13px; line-height: 1.5; color: var(--text-3); }
+  .hidden-settings-note a { color: var(--accent); }
+  .subpage-view .settings-mobile-index .hidden-settings-note { display: none; }
   /* Drill-in indicator: chevron always points right. */
   .chevron { font-size: 20px; color: var(--text-3); margin-left: auto; transform: rotate(-90deg); }
 

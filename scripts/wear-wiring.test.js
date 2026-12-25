@@ -55,9 +55,13 @@ test('the watch asks for the slim list, and the server can answer it', () => {
   assert.match(api, /\/api\/integrations\/cooktrace\/shopping/);
   const route = read('server/routes/notes.js');
   assert.match(route, /req\.query\.slim === '1'/);
+  // One shape for the server and the phone in Local mode (watch-relay.js).
+  assert.match(route, /return res\.json\(wanted\.map\(watchNote\)\);/);
+  assert.match(read('src/lib/watch-relay.js'), /\.map\(watchNote\)\);/);
   // Slim carries what the watch draws: items, an excerpt, and reminder times.
+  const shape = read('server/lib/note-excerpt.js');
   for (const field of ['items', 'excerpt', 'reminder_at']) {
-    assert.ok(route.includes(`${field}:`), `slim is missing ${field}`);
+    assert.ok(shape.includes(`${field}:`), `slim is missing ${field}`);
   }
 });
 
@@ -172,4 +176,23 @@ test('a refused token asks for a re-pair instead of failing forever', () => {
   assert.match(pairing, /KEY_REFUSED/);
   assert.match(pairing, /if \(token == prefs\(ctx\)\.getString\(KEY_REFUSED, null\)\) continue/);
   assert.match(pairing, /\.remove\(KEY_REFUSED\)/);
+});
+
+// A tick or a reminder done on the watch waits for a connection in its
+// outbox. It goes with when it was made (edited_at, and the watch's clock
+// as it sends: client_now), so the server keeps a later change made
+// elsewhere (routes/notes.js). Work queued before the watch kept the time
+// goes as made now, as before.
+test('the watch sends when a queued tick or reminder done was made', () => {
+  const pairing = read('android/wear/src/main/java/com/notetrace/app/wear/Pairing.kt');
+  const api = read('android/wear/src/main/java/com/notetrace/app/wear/NoteApi.kt');
+  const store = read('android/wear/src/main/java/com/notetrace/app/wear/WearStore.kt');
+  assert.match(pairing, /fun item\([^)]*\) = Op\("item"[^\n]*made = now\(\)\)/);
+  assert.match(pairing, /fun reminderDone\([^)]*\) = Op\("reminder_done"[^\n]*made = now\(\)\)/);
+  assert.match(pairing, /\.put\("made", made\)/);
+  assert.match(pairing, /made = o\.optString\("made"\)/);
+  assert.match(api, /if \(made\.isBlank\(\)\) return body/);
+  assert.match(api, /put\("edited_at", made\)\.put\("client_now", java\.time\.Instant\.now\(\)\.toString\(\)\)/);
+  assert.match(store, /setChecked\(ctx, cfg, op\.noteId, op\.uuid, op\.checked, op\.made\)/);
+  assert.match(store, /clearReminder\(ctx, cfg, op\.noteId, op\.made, op\.at\)/);
 });

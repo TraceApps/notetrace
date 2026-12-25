@@ -61,6 +61,7 @@
     "moved_shown":     "Moved to {list}, now shown in Tasks",
     "added_shown":     "Added to {list}, now shown in Tasks",
     "hide_list":       "Hide the List",
+    "list_read_only":  "{list} is Read Only. Turn that off in its More Options to add to it.",
     "other_lists":     "Other Lists",
     "other_lists_hint": "An undated task shows the list in Tasks"
   },
@@ -180,6 +181,7 @@
     "synced":            "Edits synced",
     "retry":             "Sync now",
     "needs_connection":  "You're offline. This needs a connection.",
+    "not_kept":          "This browser couldn't keep this change to send later. Check that it has free space and allows this site to store data, then try again.",
     "logout_title":      "Sign out with unsynced edits?",
     "logout_message":    "{n, plural, one {# edit made offline hasn't} other {# edits made offline haven't}} reached the server yet. Signing out removes them from this browser.",
     "logout_confirm":    "Sign Out Anyway"
@@ -222,6 +224,7 @@
     "quote":     "Quote",
     "code":      "Code Block",
     "divider":   "Divider",
+    "table":     "Table",
     "link":      "Link to a Note",
     "date":      "Today's Date",
     "time":      "Current Time",
@@ -242,6 +245,7 @@
     "new_note":        "New note",
     "new_list":        "New list",
     "new_voice":       "New voice note",
+    "new_from_image":  "New note from a copied image",
     "search":          "Search",
     "search_anywhere": "Search from anywhere",
     "next":            "Next note",
@@ -430,6 +434,7 @@
     "settings": { "title": "Settings" }
   },
   "common": {
+    "tap_exit": "Tap again to exit",
     "sign_out":     "Sign Out",
     "undo":         "Undo",
     "log_out":      "Log Out",
@@ -494,6 +499,15 @@
     "empty_trash_message":     "Every note in the trash will be permanently deleted. This can't be undone.",
     "trash_retention":         "Notes in the trash are deleted after 30 days.",
     "in_trash":                "In trash. Restore the note to edit it.",
+    "read_only":               "Read Only",
+    "read_only_edit":          "Edit",
+    "read_only_editing":       "Editing. It's read only again when you close it.",
+    "read_only_done":          "Done Editing",
+    "read_only_on":            "This note now opens for reading.",
+    "read_only_off":           "This note can be edited again.",
+    "link_draft":              "Opened from a link. It isn't saved until you keep it or change it.",
+    "link_draft_keep":         "Keep",
+    "link_draft_files":        "{n, plural, one {# file waits} other {# files wait}} until then: {names}",
     "color":                   "Color",
     "color_default":           "Default",
     "color_plum":              "Plum",
@@ -563,6 +577,12 @@
     "fmt_numbers":             "Numbered List",
     "fmt_quote":               "Quote",
     "fmt_code":                "Code",
+    "fmt_table":               "Table",
+    "table_add_row":           "Add Row",
+    "table_add_column":        "Add Column",
+    "table_delete_row":        "Delete Row",
+    "table_delete_column":     "Delete Column",
+    "table_delete":            "Delete Table",
     "saving":                  "Saving…",
     "edited":                  "Edited {when}",
     "done":                    "Done",
@@ -610,14 +630,45 @@
     "action_snooze":    "Snooze 1 Hour",
     "channel_name":     "Note reminders"
   },
+  "trace_turn": {
+    "printed_only": "The model wrote out a tool step instead of running it, so nothing was done. Try again, or pick a model that supports tools in Settings > AI Assistant.",
+    "printed_some": "Left out a tool step the model wrote as text: it ran nothing.",
+    "count": "{count}",
+    "some_failed": "{count} failed",
+    "failed": "failed"
+  },
+  "trace_steps": {
+    "search_notes": "Searched your notes",
+    "read_notes": "Read notes",
+    "get_note": "Opened a note",
+    "list_labels": "Looked at your labels",
+    "list_reminders": "Looked at your reminders",
+    "create_note": "Created a note",
+    "update_note": "Changed a note",
+    "append_to_note": "Added to a note",
+    "add_checklist_items": "Added checklist items",
+    "list_tasks": "Looked at your tasks",
+    "set_due_date": "Set a due date",
+    "check_checklist_item": "Ticked a checklist item",
+    "set_reminder": "Set a reminder",
+    "set_labels": "Set labels",
+    "move_to_trash": "Moved to the trash"
+  },
   "trace_actions": {
     "title":          "Ask Trace",
     "tidy":           "Tidy Up",
     "tidy_desc":      "Fix spelling and grammar, and add structure",
+    "expand":         "Expand",
+    "expand_desc":    "Turn short notes into full sentences",
     "summarize":      "Summarize",
     "summarize_desc": "A few bullet points with the key facts and to-dos",
     "checklist":      "Make a Checklist",
     "checklist_desc": "Turn this note into checkable items",
+    "custom":         "Custom Instruction",
+    "custom_desc":    "Tell Trace what to do with this note",
+    "custom_placeholder": "Translate to Spanish, make it a table, write it as an email…",
+    "custom_go":      "Ask Trace",
+    "add_below":      "Add Below",
     "working":        "Trace is working on it…",
     "failed":         "Trace couldn't finish that",
     "empty":          "Trace didn't return anything. Try again.",
@@ -625,7 +676,12 @@
     "use_this":       "Use This",
     "use_checklist":  "Make Checklist",
     "add_to_top":     "Add to Top",
-    "history_hint":   "The current text stays in version history."
+    "history_hint":   "The current text stays in version history.",
+    "discard_question": "Discard Trace's answer?",
+    "keep":           "Keep",
+    "discard":        "Discard",
+    "changed_question": "This note changed while Trace was working. Using the answer in its place drops what changed.",
+    "replace_anyway": "Replace Anyway"
   },
   "trace_extract": {
     "auto_transcribe":           "Transcribe Voice Notes",
@@ -659,6 +715,8 @@
   "voice": {
     "record":        "Record Voice Note",
     "recording":     "Recording",
+    "ready":         "Ready to record",
+    "start":         "Record",
     "stop":          "Stop and Save",
     "cancel":        "Discard",
     "denied":        "NoteTrace needs microphone access to record. Allow it in your browser or phone settings.",
@@ -791,6 +849,8 @@
     "no_blinko_notes":      "No Blinko notes found in that file",
     "blinko_accounts":      "This backup has notes from several Blinko accounts ({names}) and none matches your username. Export Markdown from your own Blinko account instead.",
     "import_failed":        "Import failed",
+    "wrong_evernote_file":  "Pick an Evernote export (.enex or .zip).",
+    "wrong_blinko_file":    "Pick a Blinko backup (.bko or .zip).",
     "imported_toast":       "Imported {count, plural, one {# note} other {# notes}}",
     "summary_imported":     "{count, plural, one {# note imported.} other {# notes imported.}}",
     "summary_skipped":      "{count, plural, one {# was already here and was skipped.} other {# were already here and were skipped.}}",
@@ -1094,9 +1154,16 @@
     "signing_in":           "Signing in…",
     "forgot_password":      "Forgot Password?",
     "locked_out":           "Locked Out?",
+    "session_ended": "You were signed out on this device: the account's password or two-step sign-in changed, or Sign Out Everywhere was used. Sign in again to keep going. Changes waiting on this device go up once you do.",
     "sso_sign_in_with":     "Sign In with {provider}",
     "sso_or":               "or",
     "no_signin_methods":    "No sign-in methods available. Ask your administrator.",
+    "other_server": {
+      "action":  "Use a different server",
+      "title":   "Use a different server?",
+      "message": "Disconnects the app from this server. Everything on this phone stays here, and you can connect to a server again in Settings > Server Connection.",
+      "confirm": "Disconnect"
+    },
     "errors": {
       "failed": "Login failed"
     },
@@ -1108,8 +1175,8 @@
       "fix_link": "How to fix it"
     },
     "recovery": {
-      "confirm":           "This will delete all user accounts. Your food & diary data will be kept. Continue?",
-      "explainer":         "If you never set up user accounts intentionally, you can disable user management. <strong>This will delete all user accounts.</strong> Your food &amp; diary data will be kept.",
+      "confirm_delete":           "This will delete all user accounts and their notes. Continue?",
+      "explainer_delete":         "If you never set up user accounts intentionally, you can disable user management. <strong>This will delete all user accounts and their notes.</strong>",
       "token_prompt":      "Enter the <code>RECOVERY_TOKEN</code> from your server environment:",
       "token_placeholder": "Recovery token",
       "action":            "Disable User Management & Reset",
@@ -1165,6 +1232,11 @@
     "confirm_new_password": "Confirm New Password",
     "saved":                "Profile saved",
     "password_changed":     "Password changed",
+    "sign_out_everywhere": "Sign Out Everywhere",
+    "sign_out_everywhere_hint": "Every other browser, phone and watch signs out. This one stays signed in.",
+    "sign_out_everywhere_title": "Sign Out Everywhere?",
+    "sign_out_everywhere_message": "Every other browser, phone and watch signed in to your account is signed out and has to sign in again. A watch signs in again with your phone. This device stays signed in. API tokens keep working: revoke those under API Tokens.",
+    "signed_out_everywhere": "Signed out everywhere else",
     "linked_accounts":      "Linked Accounts",
     "no_linked_accounts":   "No identity providers linked yet.",
     "link_with":            "Link with",
@@ -1179,6 +1251,7 @@
     "account_deleted":      "Account deleted",
     "errors": {
       "save_failed":            "Could not save profile",
+      "needs_connection":       "Saving your profile needs a connection. Try again once you're back online.",
       "upload_failed":          "Upload failed",
       "password_change_failed": "Could not change password",
       "delete_account_failed":  "Could not delete account"
@@ -1203,6 +1276,15 @@
       "username_required": "Username is required",
       "failed":            "Failed to create account"
     }
+  },
+  "settings_defaults": {
+    "title": "Defaults for Everyone",
+    "desc": "The language, date format and time format anyone who hasn't chosen their own starts with, in Settings > Regional. Their own choice always wins, and a change here reaches everyone who hasn't chosen.",
+    "device_choice": "Each Device",
+    "locked": "Set on the server by {env}.",
+    "load_failed": "Couldn't load the defaults. Check the connection, then open this page again.",
+    "saved": "Default saved",
+    "save_failed": "Couldn't save the default: {msg}"
   },
   "settings_page": {
     "toast": {
@@ -1392,6 +1474,8 @@
     "monthly":                  "Monthly",
     "time":                     "Time",
     "keep_last":                "Keep Last",
+    "zone_differs":             "Backups run at {time} in {zone}, which is {local} where you are. Use My Time Zone runs them at {time} on your clock.",
+    "use_my_zone":              "Use My Time Zone",
     "col_name":                 "Name",
     "col_created":              "Created",
     "col_size":                 "Size",
@@ -1437,17 +1521,23 @@
   },
   "settings_trace_ct": {
     "env_lock_banner":           "Configured via environment variables, changes are disabled.",
-    "enable_desc":               "Floating chat button on every page. Uses your own AI provider key, never shared.",
+    "enable_desc":               "Floating chat button on every page, once the connection test passes. Uses your own AI provider key, never shared.",
     "enable_desc_locked":        "Floating chat button on every page. The server provides the AI.",
     "server_default":            "Server default",
     "toast": {
       "fill_fields":             "Fill in provider, API key, and model first",
+      "fill_fields_custom":      "Fill in the Base URL and model first",
       "connected":               "Trace AI connected, assistant is ready"
     },
     "enable_assistant":          "Enable Trace Assistant",
     "provider":                  "Provider",
     "base_url":                  "Base URL",
-    "base_url_desc":             "/v1/chat/completions endpoint",
+    "base_url_desc":             "Your provider's address, with or without /v1",
+    "test_connection":           "Test Connection",
+    "test_connection_desc":      "Checks that Trace can reach your provider. The chat button shows once it passes.",
+    "test_connection_desc_locked": "Checks that Trace can reach the server's AI provider.",
+    "test":                      "Test",
+    "testing":                   "Testing…",
     "model":                     "Model",
     "custom_model_id":           "Custom Model ID",
     "assistant_name":            "Assistant Name",
@@ -1526,6 +1616,7 @@
     "intro_dev":       "and other Model Context Protocol clients",
     "intro_middle":    ") that connect to",
     "intro_see":       "See",
+    "intro_api":       "A token with only notes:create lets another app, such as an email client or a script, add notes and tasks through the public API, and nothing else.",
     "just_created": {
       "title":   "Token created:",
       "warn":    "Copy this now. It won't be shown again.",
@@ -1553,8 +1644,14 @@
       "name":          "Name",
       "name_ph":       "e.g. claude-desktop",
       "scopes":        "Scopes",
-      "expires_label": "Expires After (Days)",
-      "expires_ph":    "never",
+      "expiry": "Expires",
+      "expiry_30": "In 30 Days",
+      "expiry_90": "In 90 Days",
+      "expiry_365": "In 1 Year",
+      "expiry_never": "No Expiry",
+      "check_title": "Confirm It's You",
+      "check_message": "Enter your password to create this token. A token lets an app use your account until it expires or you revoke it.",
+      "check_message_sso": "You sign in with single sign-on, so creating a token needs a sign-in in the last 15 minutes. If it's been longer, sign out and sign in again first.",
       "cancel":        "Cancel",
       "create":        "Create",
       "creating":      "Creating…"
@@ -1728,7 +1825,18 @@
   "sidebar_ct": {
     "brand":                     "NoteTrace"
   },
+  "trace_reply": {
+    "stopped_refused": "The AI provider's safety check stopped this reply, so it wasn't used. Try wording it another way, or pick another model.",
+    "stopped_length": "The reply was cut off before the end, so it wasn't used. Try again, or ask for less at once.",
+    "stopped_thinking": "The model gave its reasoning but no answer. Try again, or turn its reasoning down.",
+    "stopped_empty": "The model sent back an empty answer. Anything Trace already did this turn is kept, so check before asking again.",
+    "out_of_rounds": "That took more steps than one answer allows, and nothing came back. Ask for less at once, such as one label or a narrower search.",
+    "stuck_on_tool": "Trace kept asking for the same information and got no answer, so it stopped. Try asking another way."
+  },
   "trace_ai_ct": {
+    "unreachable":               "Couldn't get an answer from {host}. Check the Base URL in Settings, AI Assistant. If it's right, that server has to allow requests from {origin} on every answer, errors included (with nginx, add_header … always), or Trace can be set up on the NoteTrace server instead.",
+    "unreachable_insecure":      "This page is on HTTPS, so the browser won't call {host} over plain HTTP. Give your provider an https:// address, or set Trace up on the NoteTrace server instead.",
+    "unreachable_official":      "{host} didn't answer. Check this device's connection.",
     "toast": {
       "voice_unsupported":       "Voice input not supported in this browser",
       "configure_ai":            "Configure Trace AI in Settings to use hold-to-talk",
@@ -1777,6 +1885,33 @@
     "default_servings":          "Default Servings",
     "dietary_preferences":       "Dietary Preferences",
     "open_notetrace":            "Open NoteTrace"
+  },
+  "plain_http": {
+    "warning_title": "Connect Without Encryption?",
+    "warning_body": "This server uses plain HTTP, so the connection isn't encrypted. Anyone on the same network can read and change what's sent, including your password.",
+    "warning_advice": "Use it only on your home network or over a VPN.",
+    "warning_stored": "Until you connect, nothing syncs with this server, and the app keeps working with what's on this phone. It asks again the next time it opens.",
+    "connect_anyway": "Connect Anyway",
+    "refused_title": "HTTPS Needed",
+    "refused_body": "This server uses plain HTTP and isn't on your own network, so the app won't connect to it. Plain HTTP works only with a server at a private address, such as 192.168.1.20, or a local name, such as notetrace.local. Anywhere else, use HTTPS.",
+    "refused_stored": "Nothing syncs with this server, and the app keeps working with what's on this phone. To switch to an HTTPS address, disconnect in Settings > Server Connection and connect again.",
+    "refused_short": "Plain HTTP works only with a server on your own network. Use an https:// address for this server.",
+    "https_guide": "How to Set Up HTTPS",
+    "unreachable": "Couldn't reach {url}. Check the address, and that this phone is on the same network or VPN as the server.",
+    "not_encrypted": "Not Encrypted",
+    "invalid_address": "Enter an address that starts with http:// or https://, such as https://notetrace.example.com.",
+    "blocked": "Plain HTTP to {origin} isn't allowed. Use an https:// address, or a server on your own network."
+  },
+  "server_signin": {
+    "web_page":                  "Something other than NoteTrace answered with a web page: often a sign-in proxy (Authentik, Authelia, Cloudflare Access), or this isn't your server's address. Let the app reach /api on your server.",
+    "options_failed":            "Couldn't load this server's sign-in options. Retry, or sign in with your password if the server allows it.",
+    "token_refused":             "This sign-in couldn't be checked, so it was stopped. If your server is older than NoteTrace 1.1, update it, or connect with your password.",
+    "retry":                     "Retry",
+    "checking":                  "Checking sign-in options…",
+    "unreachable":               "Can't reach your server right now. Check that it's running, then Retry.",
+    "proxy_sign_in":             "Something in front of your server is asking you to sign in. Sign in there, then reload this page.",
+    "server_error":              "Your server answered with an error. Try again in a moment.",
+    "cors":                      "Your server answered, but the app can't read its answers: usually a reverse proxy in front of it removed the headers the app needs (CORS). Let the proxy pass NoteTrace's Access-Control-Allow-Origin header, or allow https://app.notetrace.local in its CORS settings."
   },
   "native_setup_ct": {
     "toast": {
@@ -1874,5 +2009,125 @@
       "view_notes":       "View Release Notes",
       "channel_note":     "To switch server channels, change your docker-compose.yml image tag (:latest, :dev) and re-run docker-compose pull && docker-compose up -d."
     }
+  },
+  "connection_status": {
+    "connected": "Connected",
+    "not_connected": "Not connected",
+    "not_connected_error": "Not connected: {error}",
+    "test": "Test",
+    "testing": "Testing…",
+    "testing_connection": "Testing connection…"
+  },
+  "two_step": {
+    "errors": {
+      "generic": "Something went wrong. Try again.",
+      "copy_failed": "Couldn't copy. Select the text and copy it yourself."
+    },
+    "setup": {
+      "loading": "Loading…",
+      "scan": "Scan this QR code with an authenticator app, such as Aegis, 2FAS, Google Authenticator or 1Password.",
+      "qr_alt": "QR code for your authenticator app",
+      "open_app": "Open in Authenticator App",
+      "key_intro": "Can't scan it? Enter this key in the app instead:",
+      "copy_key": "Copy Key",
+      "key_copied": "Key copied",
+      "key_details": "Time-based, 6 digits, every 30 seconds.",
+      "code_label": "6-Digit Code From the App",
+      "turn_on": "Turn On",
+      "turning_on": "Turning On…"
+    },
+    "codes": {
+      "title": "Save Your Recovery Codes",
+      "explain": "If you lose your phone, each of these codes signs you in once. Keep them somewhere safe, like a password manager. They won't be shown again.",
+      "copy": "Copy Codes",
+      "download": "Download",
+      "copied": "Recovery codes copied",
+      "saved": "I Saved My Codes"
+    },
+    "signin": {
+      "title": "Two-Step Sign-In",
+      "setup_title": "Set Up Two-Step Sign-In",
+      "setup_intro": "Your admin requires two-step sign-in. Set it up now to finish signing in.",
+      "intro": "Enter the 6-digit code from your authenticator app.",
+      "recovery_intro": "Enter one of the recovery codes you saved when you set up two-step sign-in.",
+      "code_label": "Code",
+      "recovery_label": "Recovery Code",
+      "verify": "Verify",
+      "verifying": "Verifying…",
+      "use_recovery": "Use a Recovery Code",
+      "use_app": "Use a Code From Your App",
+      "back": "Back to Sign In",
+      "lost_phone": "Lost your phone and your recovery codes? Ask an admin to reset two-step sign-in for you.",
+      "recovery_used": "Signed in with a recovery code. {count, plural, =0 {You have none left: make new ones in Settings, Profile.} one {# left.} other {# left.}}"
+    },
+    "settings": {
+      "title": "Two-Step Sign-In",
+      "on": "On",
+      "off": "Off",
+      "desc": "After your password, ask for a code from an authenticator app on your phone.",
+      "sso": "You sign in with single sign-on, so your sign-in provider handles two-step sign-in.",
+      "load_failed": "Couldn't load your two-step sign-in settings.",
+      "required_note": "Your admin requires two-step sign-in, so you'll be asked to set it up the next time you sign in.",
+      "key_problem": "Codes from your authenticator app can't be checked on this server right now (its two-step key changed or is missing). Sign in with a recovery code, or ask an admin to reset two-step sign-in, then set it up again.",
+      "cant_set_up": "Two-step sign-in can't be set up on this server right now: it couldn't save its key. Ask your admin.",
+      "set_up": "Set Up Two-Step Sign-In",
+      "password_label": "Your Password",
+      "continue": "Continue",
+      "on_since": "On since {date}",
+      "codes_left": "{count, plural, one {# recovery code left} other {# recovery codes left}}",
+      "codes_low": "Running low on recovery codes. Make new ones so you can still sign in if you lose your phone.",
+      "new_codes": "New Recovery Codes",
+      "codes_explain": "New codes replace the ones you have now. Enter your password and a code from your app (or a recovery code).",
+      "turn_off": "Turn Off",
+      "off_explain": "You'll sign in with your password alone. Enter your password and a code from your app (or a recovery code).",
+      "code_label": "Code From Your App or a Recovery Code",
+      "turned_on": "Two-step sign-in is on",
+      "turned_off": "Two-step sign-in is off"
+    },
+    "admin": {
+      "require": "Require Two-Step Sign-In for Everyone",
+      "require_desc": "Anyone who signs in with a password and hasn't set it up does so right after their password, the next time they sign in. Single sign-on accounts aren't affected.",
+      "required_on": "Two-step sign-in is now required",
+      "required_off": "Two-step sign-in is no longer required",
+      "required_failed": "Couldn't save: {msg}",
+      "reset": "Reset Two-Step Sign-In",
+      "reset_title": "Reset Two-Step Sign-In for {name}?",
+      "reset_message": "Their authenticator app and recovery codes stop working, and they sign in with their password alone until they set it up again. They're emailed if the server sends email.",
+      "your_password": "Your Password",
+      "your_code": "Your Two-Step Code",
+      "reset_confirm": "Reset",
+      "resetting": "Resetting…",
+      "reset_done": "Two-step sign-in reset for {name}"
+    },
+    "locked_out": {
+      "title": "Reset Two-Step Sign-In for One Account",
+      "explain": "For someone who lost their phone and their recovery codes. Only that account changes: it signs in with its password alone until two-step sign-in is set up again.",
+      "username_placeholder": "Username",
+      "action": "Reset Two-Step Sign-In",
+      "resetting": "Resetting…",
+      "failed": "Couldn't reset two-step sign-in",
+      "done": "Two-step sign-in is off for {name}. Sign in with the password.",
+      "disable_title": "Disable User Management"
+    },
+    "link": {
+      "title": "Link {provider}?",
+      "message": "Enter your password to link {provider}. From then on you can sign in with it.",
+      "message_sso": "You sign in with single sign-on, so linking {provider} needs a sign-in in the last 15 minutes. If it's been longer, sign out and sign in again first.",
+      "password_label": "Your Password",
+      "code_label": "Code From Your App or a Recovery Code",
+      "continue": "Continue",
+      "checking": "Checking…"
+    },
+    "email": {
+      "title": "Confirm Your New Email",
+      "explain": "Enter your password to confirm it. Until then, password resets go to your previous email, and single sign-on doesn't link to your account by this one.",
+      "explain_sso": "Confirm it within 15 minutes of signing in. Until then, password resets go to your previous email, and single sign-on doesn't link to your account by this one. If it's been longer, sign out and sign in again first.",
+      "confirm": "Confirm Email",
+      "confirmed": "Email confirmed"
+    },
+    "reset_password_done": "Your password was changed. Two-step sign-in is on for this account, so sign in with your new password and your code."
+  },
+  "watch": {
+    "keep_awake_text": "Your watch is working through this phone"
   }
 }

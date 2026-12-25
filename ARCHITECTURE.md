@@ -41,6 +41,20 @@ Svelte's teardown walks from the moved node and leaves the rest behind.
 Wrap such components in a plain element (see `.editor-host` in
 NoteEditor.svelte).
 
+### Layers stack in the order they open
+
+Every open layer registers with `src/lib/back-stack.js`, so the list is
+the order they opened in, and Android's back closes the newest. Popovers,
+sheets, dialogs and the time picker register through `use:closeOnBack` on
+their backdrop, which also raises one opened from another above it when its
+own z-index is lower, as the calendar sheet (200) opened from a reminder
+popover (300) was (#39). The full-screen layers (the note editor, the image
+and file viewers, the drawing editor) register with `onBack` alone: they
+have no element in the list and aren't raised. Escape: sheets and dialogs
+take it from inside themselves; a popover listens on the whole window and
+passes it to the newest layer (`escapeFrom`), even before that one has
+taken focus.
+
 ### Swapping a component in place needs `{#key}`
 
 On the Svelte 5 runtime, an `{#if}` block whose condition turns false
@@ -65,10 +79,58 @@ works on readable text.
 
 ### Nothing is silently lost on conflict
 
-Two devices editing the same note body resolve by last write, and the
-losing version is kept in version history rather than dropped.
-Checklist items merge per item (a stable uuid plus tombstones for
-deletes), so a device with a stale list can never wipe items another
+Two edits of one row meet field by field: the newer edit of each field
+stays, by when it was made (on the server's clock), and fields that only
+mean something together merge as one (a note's text and kind, its
+reminder's time, repeat and zone; an item's tick and when; a picture's
+file and what describes it). `server/lib/field-sync.js` is the rule,
+byte-identical with the other Trace apps that use it and pinned by hash
+in `scripts/field-sync.test.js`; `server/lib/sync-fields.js` lists each
+table's fields and groups. Every synced row keeps `field_times` (when each
+field last changed), stamped by triggers on every write (db.js) unless a
+merged sync edit stamps its own; it never goes out in a pull. The Android
+app keeps each row's `server_base` (the copy the server has; rows from
+before get one after a pull, a few hundred at a time) and pushes
+`changed_fields`, so a whole row from the phone changes only what was
+changed there, with `field_edits`, each field's own edit time (kept by
+triggers in its `edit_times` table), so a field changed before a later
+change of another keeps its time. The web's offline outbox sends the same
+for notes and items. A row without them (older apps) counts every field it
+sends as edited at its `updated_at`; one changed before the update and
+again after it (still waiting, no copy kept) goes whole, each field with
+its own time (`_rest` in `edit_times`: the earlier change's). A write that
+moves a row's `updated_at` without changing a field (an item ticked moves
+its note's) starts the times of a row from before them from the write
+before, so it isn't an edit. A full backup restores them, and a column
+a backup's rows don't have gets its default. A restore's inserts get
+`synced_at` now, so every device pulls the restored rows again; rows a
+device may hold that the backup doesn't (notes, labels, items,
+attachments, label links, shares) are put back and deleted as a note is,
+only for the same accounts (`keepGone` in `server/routes/full-backup.js`). A delete loses to a later edit of the row
+(for a note, also of its items, pictures and labels), and an edit made
+before a delete doesn't bring the row back; ties go to the delete. A
+pushed row with no readable `updated_at` (missing, null, not a time, a
+number like 1e20) can't be told from a stale copy, so it never brings a
+deleted row back on its own; it is answered as deleted, as an older edit
+is. A setting is one field, the newer value wins; Clear All Settings
+(`DELETE /api/settings`) counts as a change of each, so only a pushed
+change made after it, with a readable time, brings one back. The
+Android app puts the settings a pull brings into the open setting stores
+too (`applyServerSettings` in `src/stores/settings.js`), and a reset one
+(the pull's `deleted_at`) back to its default; one changed on the phone
+that hasn't gone up, or changed since the pull began, stays. A note title or text that
+loses is kept in version history rather than dropped. The note editor
+saves only the title or text it changed, so a save of one never puts the
+other back; closing it renames links only (`links_only`, below). A label
+change sends the set it was made on (`labels_from`), so only what it put
+on or took off changes. The watch sends a queued tick or reminder done
+with when it was made (`edited_at`, `client_now` on `PATCH
+/api/notes/:id` and `.../items/:uuid`): a field changed here after it
+stays, and what goes in counts from when it was made (with its group, an
+item's `checked_at` too), not from when it arrived. Without `client_now`,
+or with a clock a year or more out, it counts as made now. Servers from
+before ignore `links_only`, `labels_from` and `edited_at`. Checklist items merge per item (a stable uuid plus tombstones
+for deletes), so a device with a stale list can never wipe items another
 device added.
 
 ### Shared notes keep one owner
@@ -174,6 +236,21 @@ the client too. Trace passes `NoteApi`
 adapter over `server/lib/notes.js`. The view-only guard, owner-only
 actions, and item matching live in that one file.
 
+### The public REST API only adds
+
+`/api/v1` (`server/routes/api-v1.js`) is for other apps: `GET /me` and
+`POST /notes`, behind bearer tokens with the `notes:create` scope, which
+can do nothing else. `server/lib/public-notes.js` checks every field
+before writing anything, then writes the labels, note and reminder in one
+transaction through `server/lib/notes.js`, answering in the same shape as
+the MCP `get_note` tool. A source link is plain Markdown in the note, so
+it needs no column. An `Idempotency-Key` is remembered for 24 hours in
+`api_idempotency` (left out of backups, pruned by the scheduler), so a
+retry replays the first answer instead of adding a second note. Keys
+belong to the user, and the body is hashed with its keys sorted. Every
+signed-in user manages their own tokens (`server/routes/api-tokens.js`)
+and may give them only `notes:create`; the MCP scopes stay admin-only.
+
 ### `[[Links]]` are plain Markdown
 
 A link is stored as `[[Title]]` in `body_md` and shown as a chip by a
@@ -182,8 +259,12 @@ over bodies, not a table, so imports and sync need nothing extra.
 Renaming a note rewrites `[[Old]]` to `[[New]]` in the owner's own
 notes, on the server and in Android local mode. The editor's title
 autosaves send `rename_links: false`, and closing the editor sends one
-rename from the title it opened with (`rename_links_from`), so partial
-titles never rewrite links. A rename is skipped when another note has
+rename from the title it opened with (`rename_links_from`, with
+`links_only`: the links follow to the note's title as it is now, and no
+title is written, so a rename made elsewhere meanwhile stays), so partial
+titles never rewrite links. In the browser it isn't queued: with no
+connection, a server gone quiet or changes still waiting, the editor
+closes at once and the links stay as they are. A rename is skipped when another note has
 the old or the new title.
 
 ### Card order, selection, and gestures are client state
@@ -224,8 +305,17 @@ reminder tick, sends at the user's digest time in their `timezone` setting (unti
 `NoteEditor` takes `inline` to render inside the List layout's reading pane
 instead of over the page (no portal, backdrop, or open animation). Inline, its
 actions move from the bottom bar to a toolbar across the top, with no Done
-button. Switching notes calls the editor's exported `flush()` first so pending
-text is saved before the pane is re-keyed. Sections come from
+button. Switching notes calls the editor's exported `leave()` first, which runs
+the same steps as closing it (`src/lib/editor-close.js`: pending text saved,
+links renamed after a title change, a note emptied there removed, the lists
+told) without the close event, before the pane is re-keyed. Only Done also
+removes an empty note that was merely opened. Only the last note picked opens
+(`paneSeq`). The pane closing for
+another layout does the same, and an editor that goes away without closing
+(the page left) runs the steps on its way out unless the account changed.
+Moving the note between the pane and full screen (a fold) uses `handOff()`
+instead: nothing closes, and the next editor gets `openedAs`, the title the
+note first opened with, so its links still follow a rename. Sections come from
 `src/lib/list-groups.js`. On wide screens `Notes.svelte` sizes the workspace to
 the space under the banner after each update, so the list and the pane scroll
 separately while the page itself doesn't.
@@ -275,11 +365,38 @@ it itself. `close()` won't clean up a note that has one waiting.
 
 ### The installed web app works offline
 
-The service worker precaches the built app and falls back to `index.html` for
-navigations, keeps `/uploads` files (`CacheFirst`, range requests so a cached
+The service worker precaches the built app. Page loads go to the server first
+and fall back to the precached `index.html` offline, after 3 seconds, or on a
+5xx from a proxy, and nothing is stored from them, so a reload after a deploy
+gets the new app and a sign-in proxy can show its page
+(`src/lib/pwa-navigation.js`, #37). The API, uploads, the share
+target and public note links opened as a page are never kept (`NetworkOnly`), so
+an export or a backup can't outlive the session, and
+`public/sw-retired-caches.js` deletes the old `pages-cache` that held them. It keeps `/uploads` files (`CacheFirst`, range requests so a cached
 recording can be scrubbed), and keeps the last notes, labels, and settings
 (`NetworkFirst`). `logout()` deletes those two caches so an account's notes
 don't outlive its session on a shared computer.
+
+A server that takes the connection and never answers fails no request, so
+each request with an offline answer gets a deadline for the server's first
+answer (a long body still downloads at its own pace)
+(`src/lib/request-deadline.js`, the same file in the four Trace apps): the
+sign-in check at startup with an account kept here (3 s), a read (4 s: the
+copy answers, or it says it needs a connection, as with none; 10 s for the
+reads the app names heavy, the whole notes list and its titles, for a small
+server with a big account). One that runs out counts as no connection (`err.offline`),
+and the server counts as quiet for 20 s: reads wait 1.5 s, and changes go
+into the outbox without being sent, unless one sent before is still waiting
+(`queueUnsent`), so the older one can't land last over it. A change that is sent (and the outbox's
+replay) has no deadline, as before: one cut off might have landed, and sent
+again it could be made twice. Any answer from the server ends that
+early, and a read that runs out while quiet doesn't start it again, so a
+server slower than 1.5 s is asked at full length when it ends. Reads the app
+names slow wait as long as they take: Trace, a link's preview, the
+CookTrace list, update checks, exports and backups (`offlineDeadlineMs()` in
+`offline-api.js`). Changes it can't queue (imports, version restores,
+uploads) wait as long as they take too.
+
 
 ### Label icons
 
@@ -337,6 +454,42 @@ latest state before propagating local changes. Server-side push uses
 `COALESCE(?, existing)` on FK columns so a stale mobile payload
 can't clobber a newer server value, and inserts only bind the columns
 the client sent so omitted columns fall back to schema defaults.
+
+### Only the app's own addresses get CORS
+
+`server/lib/cors.js` (identical in all four Trace apps) decides which pages
+on another address may call the API with the person's sign-in. Allowed: the
+Android app's WebView (`https://app.notetrace.local`) and the address in
+`PUBLIC_URL`, each compared whole: scheme, host and port. Anything else gets
+no CORS headers. The web app calls its own address, which needs none;
+the API, MCP and the watch app send no Origin.
+
+### Changes from another site are refused
+
+`server/lib/cross-site.js` (identical in all four Trace apps) runs before
+every route: a request that changes something (any method but GET, HEAD and
+OPTIONS) passes only when the browser's `Sec-Fetch-Site` is `same-origin` or
+`none`, or its `Origin` is one CORS allows (above) or exactly the request's
+own address (from `X-Forwarded-Proto` and `X-Forwarded-Host`, or Host), or
+it carries neither header (the Android app's native code, the watch app,
+MCP, scripts, the other Trace apps' servers). Browsers always send `Origin`
+on these methods (`null` from a sandboxed frame or a page that sends no
+referrer), and a page can't change it, so a page on any other address, on
+the same site or not, can't send a form, a no-cors fetch or an upload that
+changes anything, with or without the sign-in cookie. Anything else gets a
+403 (`code: "cross_site"`) and one warning in the log per address. Behind a
+proxy that passes neither the public `Host` nor `X-Forwarded-Host`, writes
+need `PUBLIC_URL` over plain http (no browser sends `Sec-Fetch-Site` there)
+and, over https, from older browsers without it (such as Safari before
+16.4). It can't tell apart apps that share one origin (two apps under
+subpaths of the same host), and a DNS rebinding page counts as the app's own
+address.
+
+The CSRF token (`server/middleware/csrf.js`) still guards signed-in
+sessions; this also covers a server without accounts, which has no sign-in
+for a token to protect. `POST /share-target` is exempt: the system share
+sheet sends it, and the server stores nothing there (it answers with a link
+to a new note).
 
 ## Android Local Mode
 

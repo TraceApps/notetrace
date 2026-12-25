@@ -57,10 +57,6 @@ const config: CapacitorConfig = {
     Keyboard: {
       resize: 'native',
     },
-    StatusBar: {
-      style: 'dark',
-      backgroundColor: '#0A0B0F',
-    },
     CapacitorSQLite: {
       iosDatabaseLocation: 'Library/CapacitorDatabase',
       iosIsEncryption: false,

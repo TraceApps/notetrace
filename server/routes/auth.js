@@ -10,6 +10,9 @@ import { listProviders as oidcListProviders, publicProvider as oidcPublicProvide
 import { sendPasswordReset, sendInvite, isEmailConfigured } from '../email.js';
 import { estimate as estimatePasswordStrength, STRONG_MIN_SCORE } from '../lib/password-strength.js';
 import { claimAnonymousData, purgeUnreferencedUserData, purgeUserRows } from '../lib/claim-anonymous-data.js';
+import { challengeFor, issuePending, isEnabled as twoStepEnabled, checkRecoveryToken } from '../lib/two-step.js';
+import { freshSignIn, FRESH_SIGN_IN_MINUTES, noteEmailChange, resetRecipient } from '../lib/link-grant.js';
+import { bumpSessionVersion } from '../lib/session-version.js';
 
 const router = Router();
 
@@ -57,7 +60,7 @@ function _bumpBucket(map, key, max) {
   return true;
 }
 
-function rateLimitLogin(req, res, next) {
+export function rateLimitLogin(req, res, next) {
   const ip = req.ip || req.connection.remoteAddress;
   const username = (req.body?.username || '').trim().toLowerCase();
   if (!_bumpBucket(_ipAttempts, ip, IP_MAX)) {
@@ -108,7 +111,53 @@ function safeUser(u) {
   // can render badges and the Unlink/Link UI without an extra round-trip.
   let linked_providers = [];
   try { linked_providers = listUserLinks(u.id); } catch {}
-  return { ...rest, has_password: !!password_hash, linked_providers };
+  // Whether two-step sign-in is on (nutritrace#222): Settings, Users offers its reset.
+  let two_step_enabled = false;
+  try { two_step_enabled = twoStepEnabled(u.id); } catch {}
+  return { ...rest, has_password: !!password_hash, linked_providers, two_step_enabled };
+}
+
+/** Signs someone in: the session cookie, and { user, token } for the app. */
+export function finishSignIn(req, res, user, extra = {}) {
+  const token = signToken(user);
+  warnIfPlainHttp(req);
+  res.cookie('note_token', token, { ...COOKIE_OPTS, maxAge: sessionMaxAge() });
+  res.json({ ...extra, user: safeUser(user), token });
+}
+
+/**
+ * A new session for the device that just signed every other one out (a
+ * password change, two-step sign-in turned on or off, Sign Out Everywhere,
+ * nutritrace#222): the cookie, and { token, csrf } for the answer's
+ * `session`, so the app keeps going. It keeps the time of the last real
+ * sign-in (signToken's authTime).
+ */
+export function reissueSession(req, res, user) {
+  const token = signToken(user, { authTime: Number(req.user?.auth_time ?? req.user?.iat) });
+  res.cookie('note_token', token, { ...COOKIE_OPTS, maxAge: sessionMaxAge() });
+  let csrf = null;
+  try { csrf = JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString('utf8')).csrf || null; } catch { /* none */ }
+  return { token, csrf };
+}
+
+// A browser session (cookie) sends its CSRF token: everything under
+// /api/auth skips the CSRF middleware, so the routes a session uses check it.
+function csrfOk(req) {
+  if (req.authVia !== 'cookie' || !req.user?.csrf) return true;
+  return req.headers['x-csrf-token'] === req.user.csrf;
+}
+
+// Two-step sign-in (nutritrace#222): the password was right, but a code is
+// due ('verify') or must be set up first ('setup'). No session, no token: a
+// pending token that opens only /api/auth/two-step. The answer is a 401
+// with a plain error, so an app or a cached web page from before two-step
+// sign-in says so instead of signing in without the code.
+export const TWO_STEP_OLD_CLIENT = {
+  verify: 'This account uses two-step sign-in. Update NoteTrace (or reload this page) to enter your code.',
+  setup: 'Your admin requires two-step sign-in. Update NoteTrace (or reload this page) to set it up.',
+};
+function sendTwoStepChallenge(res, user, kind, extra = {}) {
+  res.status(401).json({ error: TWO_STEP_OLD_CLIENT[kind], two_step: kind, pending_token: issuePending(user, kind), ...extra });
 }
 
 // ── Status: is user management active? ────────────────────────────────────
@@ -154,7 +203,9 @@ router.get('/status', wrap((req, res) => {
 
 // ── Who am I? ─────────────────────────────────────────────────────────────
 router.get('/me', wrap((req, res) => {
-  if (!req.user) return res.json({ user: null, csrf: null });
+  // session_ended: this device was signed out (lib/session-version.js), for
+  // the sign-in page to say so.
+  if (!req.user) return res.json({ user: null, csrf: null, ...(req.sessionEnded ? { session_ended: true } : {}) });
   const user = db.prepare('SELECT * FROM users WHERE id = ?').get(req.user.id);
   res.json({ user: user ? safeUser(user) : null, csrf: req.user.csrf || null });
 }));
@@ -178,11 +229,9 @@ router.post('/login', rateLimitLogin, wrap((req, res) => {
     return res.status(401).json({ error: 'Invalid username or password' });
   }
 
-  const token = signToken(user);
-  const cookieOpts = { ...COOKIE_OPTS, maxAge: sessionMaxAge() };
-  warnIfPlainHttp(req);
-  res.cookie('note_token', token, cookieOpts);
-  res.json({ user: safeUser(user), token });
+  const kind = challengeFor(user);
+  if (kind) return sendTwoStepChallenge(res, user, kind);
+  finishSignIn(req, res, user);
 }));
 
 // ── Logout ─────────────────────────────────────────────────────────────────
@@ -231,14 +280,28 @@ router.post('/register', wrap((req, res) => {
 
 // ── Update own profile ─────────────────────────────────────────────────────
 router.put('/profile', requireAuth, wrap((req, res) => {
-  const { full_name, nickname, birthday, gender, email } = req.body;
+  const body = req.body || {};
+  const before = db.prepare('SELECT * FROM users WHERE id = ?').get(req.user.id) || {};
+  // A field the request leaves out stays as it is. Profile always sends all
+  // of them (an empty one clears it); turning user accounts on sends only
+  // what this device knew, and used to wipe the email just registered
+  // (TraceApps/nutritrace#269).
+  const given = (k) => Object.prototype.hasOwnProperty.call(body, k) && body[k] !== undefined;
+  const full_name = given('full_name') ? body.full_name : before.full_name;
+  const nickname = given('nickname') ? body.nickname : before.nickname;
+  const birthday = given('birthday') ? body.birthday : before.birthday;
+  const gender = given('gender') ? body.gender : before.gender;
+  const email = given('email') ? body.email : before.email;
   // A picture chosen with no connection arrives embedded in this request,
   // since there was nowhere to upload it to. It becomes a file here.
-  const avatar_url = localizeDataUrl(req.body?.avatar_url);
+  const avatar_url = given('avatar_url') ? localizeDataUrl(body.avatar_url) : before.avatar_url;
   db.prepare(
     `UPDATE users SET full_name=?, nickname=?, birthday=?, gender=?, avatar_url=?, email=? WHERE id=?`
   ).run(full_name || null, nickname || null, birthday || null, gender || null, avatar_url || null,
-        email ? email.trim().toLowerCase() : null, req.user.id);
+        email ? String(email).trim().toLowerCase() : null, req.user.id);
+  // Unconfirmed until the account confirms it (nutritrace#222): no single sign-on
+  // link by it, and a reset goes to the address before it.
+  noteEmailChange(req.user.id, before.email, email);
 
   const user = db.prepare('SELECT * FROM users WHERE id = ?').get(req.user.id);
   res.json({ user: safeUser(user) });
@@ -259,13 +322,31 @@ router.put('/password', requireAuth, wrap((req, res) => {
     if (!bcrypt.compareSync(current_password, user.password_hash)) {
       return res.status(401).json({ error: 'Current password is incorrect' });
     }
+  } else if (!freshSignIn(req.user)) {
+    // A first password for a single sign-on account: a sign-in this recent,
+    // or a stolen session could give itself a password (nutritrace#222).
+    return res.status(401).json({ error: `To set a password, sign out and sign in again with your provider, then set it within ${FRESH_SIGN_IN_MINUTES} minutes.`, reauth: true });
   }
 
   db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(bcrypt.hashSync(new_password, 12), req.user.id);
-  // Rotate JWT (and its CSRF token) so existing sessions on other devices stop working.
+  // Every other device is signed out (lib/session-version.js); this one is
+  // given a new session in the answer, and keeps going.
+  bumpSessionVersion(req.user.id, user.password_hash ? 'password changed' : 'password set', { req });
   const updated = db.prepare('SELECT * FROM users WHERE id = ?').get(req.user.id);
-  res.cookie('note_token', signToken(updated), { ...COOKIE_OPTS, maxAge: sessionMaxAge() });
-  res.json({ ok: true });
+  res.json({ ok: true, session: reissueSession(req, res, updated) });
+}));
+
+// ── Sign Out Everywhere ────────────────────────────────────────────────────
+// Every session this account has ends, on every device; this one is given
+// a new session in the answer (nutritrace#222). API tokens and MCP tokens
+// are separate, with their own Revoke, and keep working.
+router.post('/sign-out-everywhere', requireAuth, wrap((req, res) => {
+  if (!req.user) return res.status(400).json({ error: 'Sign Out Everywhere needs an account.' });
+  if (!csrfOk(req)) return res.status(403).json({ error: 'Invalid CSRF token' });
+  const user = db.prepare('SELECT * FROM users WHERE id = ?').get(req.user.id);
+  if (!user) return res.status(401).json({ error: 'Not authenticated' });
+  bumpSessionVersion(user.id, 'Sign Out Everywhere', { req });
+  res.json({ ok: true, session: reissueSession(req, res, user) });
 }));
 
 // ── List peers for the sharing picker ─────────────────────────────────────
@@ -317,7 +398,14 @@ router.put('/users/:id/password', requireAuth, requireAdmin, wrap((req, res) => 
   const id = parseInt(req.params.id);
   const { new_password } = req.body;
   { const pwErr = validatePassword(new_password); if (pwErr) return res.status(400).json({ error: pwErr }); }
+  const target = db.prepare('SELECT * FROM users WHERE id = ?').get(id);
+  if (!target) return res.status(404).json({ error: 'User not found' });
+  // Your own goes through Profile, which asks for the current password: a
+  // session alone never sets it, or a stolen one could take the account (nutritrace#222).
+  if (req.user && id === req.user.id) return res.status(400).json({ error: 'Change your own password in Settings > Profile.' });
   db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(bcrypt.hashSync(new_password, 12), id);
+  // Their sessions end everywhere.
+  bumpSessionVersion(id, 'password set by an admin', { by: req.user, req });
   res.json({ ok: true });
 }));
 
@@ -392,15 +480,12 @@ router.delete('/management', requireAuth, requireAdmin, wrap((req, res) => {
 // Requires RECOVERY_TOKEN env var to prevent unauthenticated account wipes.
 router.post('/recover', rateLimitLogin, wrap((req, res) => {
   if (req.user) return res.status(400).json({ error: 'You are already signed in. Use Settings to disable user management.' });
-  const token = process.env.RECOVERY_TOKEN;
-  if (!token) return res.status(503).json({ error: 'Recovery not available. Set RECOVERY_TOKEN environment variable.' });
-  // Constant-time comparison to defeat timing-attack guesses against the token.
-  const provided = req.body?.token || '';
-  const a = Buffer.from(token, 'utf8');
-  const b = Buffer.from(provided, 'utf8');
-  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
-    return res.status(403).json({ error: 'Invalid recovery token.' });
-  }
+  // Constant time, with wrong tokens from every address counted together,
+  // shared with Locked Out?'s two-step reset (lib/two-step.js).
+  const check = checkRecoveryToken(req.body?.token, { ip: req.ip });
+  if (check === 'limited') return res.status(429).json({ error: 'Too many wrong recovery tokens. Try again later, or use npm run reset-2fa on the server.' });
+  if (check === 'unset') return res.status(503).json({ error: 'Recovery not available. Set RECOVERY_TOKEN environment variable.' });
+  if (check !== 'ok') return res.status(403).json({ error: 'Invalid recovery token.' });
   db.prepare('DELETE FROM users').run();
   // Tables without an FK to users(id) survive the cascade — clear them too.
   purgeUnreferencedUserData();
@@ -428,7 +513,10 @@ router.post('/forgot-password', rateLimitLogin, wrap(async (req, res) => {
   if (!email) return respondOk();
   if (!isEmailConfigured()) return respondOk();
 
-  const user = db.prepare('SELECT * FROM users WHERE email = ?').get(email.trim().toLowerCase());
+  // An email changed without confirming it gets no reset: the address before
+  // it does (lib/link-grant.js, nutritrace#222).
+  const found = resetRecipient(email);
+  const user = found?.user;
   if (!user) return respondOk();
 
   // Invalidate any existing tokens for this user
@@ -440,7 +528,7 @@ router.post('/forgot-password', rateLimitLogin, wrap(async (req, res) => {
 
   const baseUrl = linkBase(req);
   try {
-    if (baseUrl) await sendPasswordReset(user.email, `${baseUrl}/#/reset-password?token=${token}`);
+    if (baseUrl) await sendPasswordReset(found.to, `${baseUrl}/#/reset-password?token=${token}`);
   } catch (e) {
     // Don't surface email-send errors to the client — it would leak existence.
     // The token is still issued; the admin can investigate the email backend.
@@ -460,8 +548,21 @@ router.post('/reset-password', wrap((req, res) => {
 
   db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(bcrypt.hashSync(password, 12), row.user_id);
   db.prepare('UPDATE password_reset_tokens SET used = 1 WHERE token = ?').run(token);
+  // Whoever had a session, a stolen one included, is signed out.
+  bumpSessionVersion(row.user_id, 'password reset by email link', { req });
 
   const user = db.prepare('SELECT * FROM users WHERE id = ?').get(row.user_id);
+  // An emailed link proves the inbox, not the second step: with two-step
+  // sign-in on (or required), the new password signs in on the sign-in
+  // page, which asks for the code. A 401 so a page from before this says
+  // the message instead of signing in.
+  const due = challengeFor(user);
+  if (due) {
+    const error = due === 'setup'
+      ? 'Your password was changed. Sign in with it to set up two-step sign-in, which your admin requires.'
+      : 'Your password was changed. Sign in with it and your two-step sign-in code.';
+    return res.status(401).json({ error, password_changed: true });
+  }
   res.cookie('note_token', signToken(user), COOKIE_OPTS);
   res.json({ user: safeUser(user) });
 }));
@@ -550,6 +651,9 @@ router.post('/accept-invite', wrap((req, res) => {
   db.prepare('UPDATE invite_tokens SET used = 1 WHERE token = ?').run(token);
 
   const user = db.prepare('SELECT * FROM users WHERE id = ?').get(result.lastInsertRowid);
+  // The admin requires two-step sign-in: it's set up before the first session.
+  const kind = challengeFor(user);
+  if (kind) return sendTwoStepChallenge(res, user, kind, { account_created: true });
   res.cookie('note_token', signToken(user), COOKIE_OPTS);
   res.json({ user: safeUser(user) });
 }));

@@ -1,6 +1,8 @@
 import Database from 'better-sqlite3';
 import path from 'path';
 import fs from 'fs';
+import { fieldTimesSql } from './lib/field-sync.js';
+import { SYNC_FIELDS } from './lib/sync-fields.js';
 
 const dbPath = process.env.DB_PATH || './notetrace.db';
 fs.mkdirSync(path.dirname(dbPath), { recursive: true });
@@ -71,6 +73,18 @@ db.exec(`
   );
   CREATE INDEX IF NOT EXISTS idx_api_tokens_user ON api_tokens(user_id);
   CREATE INDEX IF NOT EXISTS idx_api_tokens_hash ON api_tokens(token_hash);
+
+  -- Answers to public API requests sent with an Idempotency-Key, kept a day
+  -- so a retried request gets the same answer instead of a second note.
+  CREATE TABLE IF NOT EXISTS api_idempotency (
+    user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    key        TEXT NOT NULL,
+    body_hash  TEXT NOT NULL,
+    status     INTEGER NOT NULL,
+    response   TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    PRIMARY KEY (user_id, key)
+  );
 
   -- Outgoing webhooks. secret_encrypted is AES-256-GCM (token-crypto.js),
   -- not hashed like api_tokens.token_hash, because the server needs the
@@ -347,6 +361,10 @@ if (!columnExists('notes', 'in_tasks')) {
   db.exec(`UPDATE notes SET in_tasks = 1 WHERE kind = 'checklist' AND lower(trim(title)) = 'tasks'`);
 }
 if (!columnExists('note_members', 'in_tasks')) db.exec(`ALTER TABLE note_members ADD COLUMN in_tasks INTEGER NOT NULL DEFAULT 0`);
+// Read Only: a note that opens for reading, guarded against accidental edits
+// (TraceApps/notetrace#30). The note's own, like its color: everyone it's
+// shared with sees it so, and anyone who can edit it can turn it off.
+if (!columnExists('notes', 'read_only')) db.exec(`ALTER TABLE notes ADD COLUMN read_only INTEGER NOT NULL DEFAULT 0`);
 
 // Search covers transcripts and image text too.
 {
@@ -446,6 +464,30 @@ for (const t of ['notes', 'labels', 'checklist_items', 'note_labels', 'note_atta
     CREATE TRIGGER IF NOT EXISTS trg_user_settings_synced_upd AFTER UPDATE ON user_settings
     BEGIN UPDATE user_settings SET synced_at = ${STAMP} WHERE user_id IS NEW.user_id AND key = NEW.key; END;
   `);
+}
+
+// ── When each field of a synced row last changed ───────────────────────────
+// field_times: { field: time, _base: time } (lib/field-sync.js). Two edits
+// of one row meet field by field: the newer edit of each field stays
+// (routes/sync.js). Triggers stamp every write that changes a field (REST
+// routes, Trace, imports, restore), unless the write stamps its own (a
+// merged sync edit, at its edit time). Rows from before count from their
+// updated_at until their first write; starting the times writes no row, so
+// no sync cursor (synced_at) moves. A delete, or a row brought back, stamps
+// deleted_at: a delete loses to a later one of either. Server only: never
+// in a pull (older apps store every column they get).
+for (const [t, fields] of Object.entries(SYNC_FIELDS)) {
+  if (!columnExists(t, 'field_times')) db.exec(`ALTER TABLE ${t} ADD COLUMN field_times TEXT`);
+  db.exec(fieldTimesSql(t, [...fields, 'deleted_at']));
+  // A write that moves updated_at without changing any of these (an item
+  // ticked moves its note's) isn't an edit of them: for a row from before
+  // the times, they start first, from the write before, so an offline edit
+  // made between the two doesn't count as older than the row.
+  db.exec(`DROP TRIGGER IF EXISTS fs_${t}_base;
+    CREATE TRIGGER fs_${t}_base AFTER UPDATE OF updated_at ON ${t} FOR EACH ROW
+    WHEN OLD.updated_at IS NOT NULL AND NEW.updated_at IS NOT OLD.updated_at AND NEW.field_times IS OLD.field_times
+      AND (OLD.field_times IS NULL OR NOT json_valid(OLD.field_times) OR OLD.field_times = '{}')
+    BEGIN UPDATE ${t} SET field_times = CASE WHEN json_valid(field_times) AND field_times != '{}' THEN field_times ELSE json_object('_base', OLD.updated_at) END WHERE rowid = NEW.rowid; END;`);
 }
 
 // ── Notification de-dupe log ───────────────────────────────────────────────

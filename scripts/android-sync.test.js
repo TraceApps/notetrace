@@ -13,7 +13,9 @@
  *   - a create whose answer was lost was made a second time.
  */
 import assert from 'node:assert/strict';
-import { spawn, spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
+import { createHmac } from 'node:crypto';
+import { createServer as createHttpServer } from 'node:http';
 import { mkdtempSync, rmSync, copyFileSync, readdirSync, readFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -39,12 +41,12 @@ const freePort = () => new Promise(res => { const s = createServer(); s.listen(0
 
 // A scratch server with alice (admin), bob and carol.
 const servers = [];
-async function startServer(name) {
+async function startServer(name, extraEnv = {}) {
   const port = await freePort();
   const base = `http://127.0.0.1:${port}`;
   const proc = spawn(process.execPath, ['index.js'], {
     cwd: join(root, 'server'), stdio: 'ignore',
-    env: { ...process.env, PORT: String(port), DB_PATH: join(dir, `${name}.db`), UPLOADS_PATH: join(dir, `${name}-uploads`), JWT_SECRET: `android-sync-${name}-0123456789abcdef`, INSECURE_COOKIES: '1', NODE_ENV: 'test' },
+    env: { ...process.env, PORT: String(port), DB_PATH: join(dir, `${name}.db`), UPLOADS_PATH: join(dir, `${name}-uploads`), JWT_SECRET: `android-sync-${name}-0123456789abcdef`, INSECURE_COOKIES: '1', NODE_ENV: 'test', ...extraEnv },
   });
   for (let i = 0; i < 120; i++) {
     try { if ((await fetch(base + '/api/auth/status')).ok) break; } catch {}
@@ -81,11 +83,25 @@ const owners = (srv, title) => srv.q(`SELECT u.username FROM notes n JOIN users 
 
 // One phone run: `code` uses `p` (fixtures/android-sync/app.mjs) and ends
 // with p.done(result). The same `phone` name is the same phone, across runs.
-function phone(name, srv, code, env = {}) {
+// The phone runs as its own process, awaited (never spawnSync): a blocked
+// event loop keeps fetch's idle-connection timer from running, so the next
+// request here could reuse a connection the server had already closed
+// ("other side closed").
+function runNode(args, { timeout, ...opts }) {
+  return new Promise((resolve) => {
+    const child = spawn(process.execPath, args, { ...opts, stdio: ['ignore', 'pipe', 'pipe'] });
+    let stdout = '', stderr = '';
+    child.stdout.setEncoding('utf8').on('data', (d) => { stdout += d; });
+    child.stderr.setEncoding('utf8').on('data', (d) => { stderr += d; });
+    const timer = setTimeout(() => child.kill('SIGKILL'), timeout);
+    child.on('close', () => { clearTimeout(timer); resolve({ stdout, stderr }); });
+  });
+}
+async function phone(name, srv, code, env = {}) {
   const prelude = `const { open } = await import(${JSON.stringify(new URL('app.mjs', fixtures).href)}); const p = await open();\n`;
   const db = join(dir, 'phone-' + name);
-  const r = spawnSync(process.execPath, ['--import', new URL('register.mjs', fixtures).href, '--input-type=module', '-e', prelude + code], {
-    cwd: root, encoding: 'utf8', timeout: 180_000,
+  const r = await runNode(['--import', new URL('register.mjs', fixtures).href, '--input-type=module', '-e', prelude + code], {
+    cwd: root, timeout: 180_000,
     env: { ...process.env, NOTE_SERVER: srv.base, PHONE_DB: db, PHONE_JAR: db + '.cookies.json', PHONE_TOKENS: JSON.stringify(tokens()), ...env },
   });
   const line = (r.stdout || '').split('\n').find(l => l.startsWith('RESULT '));
@@ -116,7 +132,7 @@ test.after(() => {
 
 test("signing in to another account shows only that account's notes, all of them", async (t) => {
   if (skip(t)) return;
-  const r = phone('switch', A, `
+  const r = await phone('switch', A, `
     await p.setupSignIn('bob'); await p.sync();
     const bob = await p.shown();
     await p.logout();
@@ -134,7 +150,7 @@ test("signing in to another account shows only that account's notes, all of them
 
 test("another account's unsynced changes: Cancel signs out and keeps them for that account; they never reach the new one", async (t) => {
   if (skip(t)) return;
-  const r = phone('cancel', A, `
+  const r = await phone('cancel', A, `
     await p.setupSignIn('bob'); await p.sync();
     await p.offline(async () => { await p.NotesNative.createNote({ title: 'bob offline cancel' }); await p.logout(); });
     p.answerWaiting(false);
@@ -154,7 +170,7 @@ test("another account's unsynced changes: Cancel signs out and keeps them for th
 
 test('Sign In Anyway discards the previous account\'s changes and gives a clean copy', async (t) => {
   if (skip(t)) return;
-  const r = phone('anyway', A, `
+  const r = await phone('anyway', A, `
     await p.setupSignIn('bob'); await p.sync();
     await p.offline(async () => { await p.NotesNative.createNote({ title: 'bob offline anyway' }); await p.dbn.dbUpsertSetting('timezone', 'Europe/Paris'); await p.logout(); });
     p.answerWaiting(true);
@@ -167,7 +183,7 @@ test('Sign In Anyway discards the previous account\'s changes and gives a clean 
 
 test("a setting still waiting isn't asked about: the previous account keeps its own on the phone", async (t) => {
   if (skip(t)) return;
-  const r = phone('settingonly', A, `
+  const r = await phone('settingonly', A, `
     await p.setupSignIn('bob'); await p.sync();
     await p.offline(async () => { await p.dbn.dbUpsertSetting('timezone', 'Asia/Tokyo'); await p.logout(); });
     const ok = await p.loginSignIn('alice'); await p.sync();
@@ -178,7 +194,7 @@ test("a setting still waiting isn't asked about: the previous account keeps its 
 test('the same user id on another server is another account; the same server at another address is the same', async (t) => {
   if (skip(t)) return;
   const viaLocalhost = A.base.replace('127.0.0.1', 'localhost');
-  const r = phone('servers', A, `
+  const r = await phone('servers', A, `
     await p.setupSignIn('alice'); await p.sync();
     const a = await p.shown();
     const { DB } = await import(p.SRC + 'lib/db.js');
@@ -201,7 +217,7 @@ test('the same user id on another server is another account; the same server at 
 test('a server that reports no instance id at another address is asked about', async (t) => {
   if (skip(t)) return;
   const viaLocalhost = A.base.replace('127.0.0.1', 'localhost');
-  const r = phone('ask', A, `
+  const r = await phone('ask', A, `
     p.net.noInstanceId = true;
     await p.setupSignIn('alice'); await p.sync();
     p.platform.setServerUrl(${JSON.stringify(viaLocalhost)});
@@ -214,7 +230,7 @@ test('a server that reports no instance id at another address is asked about', a
 
 test('a copy that could not be cleared shows the error, never the data', async (t) => {
   if (skip(t)) return;
-  const r = phone('clearfail', A, `
+  const r = await phone('clearfail', A, `
     await p.setupSignIn('bob'); await p.sync();
     await p.logout();
     await p.db.execute("CREATE TRIGGER keep_notes BEFORE DELETE ON notes BEGIN SELECT RAISE(ABORT, 'locked'); END;");
@@ -225,7 +241,7 @@ test('a copy that could not be cleared shows the error, never the data', async (
 
 test("the home screen widget never shows another account's notes, nor any while signed out", async (t) => {
   if (skip(t)) return;
-  const r = phone('widget', A, `
+  const r = await phone('widget', A, `
     const { refreshHomeWidget } = await import(p.SRC + 'lib/home-widget.js');
     const sent = async () => { globalThis.__widget = []; refreshHomeWidget({ now: true }); await p.sleep(300); return (globalThis.__widget || []).map(w => (w.notes || []).map(n => n.title).filter(x => / note \\d$/.test(x)).sort()); };
     await p.setupSignIn('bob'); await p.sync();
@@ -243,7 +259,7 @@ test("the home screen widget never shows another account's notes, nor any while 
 
 test("the CookTrace link and shopping list in memory go with the account", async (t) => {
   if (skip(t)) return;
-  const r = phone('cooktrace', A, `
+  const r = await phone('cooktrace', A, `
     const ct = await import(p.SRC + 'lib/cooktrace.js');
     await p.setupSignIn('bob');
     ct.cooktraceLink.set({ connected: true, url: 'https://ct.example', username: 'bob' });
@@ -255,7 +271,7 @@ test("the CookTrace link and shopping list in memory go with the account", async
 
 test('Connect from Settings sends rows synced with another server up as new; the pull never lands on them', async (t) => {
   if (skip(t)) return;
-  const r = phone('connect', A, `
+  const r = await phone('connect', A, `
     await p.setupSignIn('alice'); await p.sync();
     // Disconnect, then Connect to server b as its alice and choose Upload.
     await p.la.setLocalOwner();
@@ -278,7 +294,7 @@ test('Connect from Settings sends rows synced with another server up as new; the
 
 test('the same user id made at another time (a rebuilt server) is another account', async (t) => {
   if (skip(t)) return;
-  const r = phone('rebuilt', A, `
+  const r = await phone('rebuilt', A, `
     await p.setupSignIn('bob'); await p.sync();
     const owner = JSON.parse(await p.dbn.dbGetMeta('account'));
     const rebuilt = { ...JSON.parse(localStorage.getItem('note:cachedUser')), created_at: '2030-01-01 00:00:00' };
@@ -294,7 +310,7 @@ test('the same user id made at another time (a rebuilt server) is another accoun
 test('the first sync stores every note once, whatever starts it', async (t) => {
   if (skip(t)) return;
   for (let i = 1; i <= 6; i++) await note(A, 'carol', `carol note ${i}`);
-  const r = phone('first', A, `
+  const r = await phone('first', A, `
     await p.setupSignIn('carol');
     // What the app starts at once on opening: App.svelte's sync, the API
     // layer's first sync and its loop, coming back to the app, a manual
@@ -317,7 +333,7 @@ test('the first sync stores every note once, whatever starts it', async (t) => {
 
 test('a note made offline goes up once, with several syncs at once', async (t) => {
   if (skip(t)) return;
-  const r = phone('offline', A, `
+  const r = await phone('offline', A, `
     await p.setupSignIn('carol'); await p.sync();
     // Five times over, so a race that only sometimes lines up can't hide.
     for (let round = 0; round < 5; round++) {
@@ -334,7 +350,7 @@ test('a note made offline goes up once, with several syncs at once', async (t) =
 
 test('a create whose answer was lost is made once, and the pull matches it to the phone row', async (t) => {
   if (skip(t)) return;
-  const r = phone('lost', A, `
+  const r = await phone('lost', A, `
     await p.setupSignIn('carol'); await p.sync();
     const made = await p.NotesNative.createNote({ title: 'carol lost answer' });
     const before = (await p.rows()).find(x => x.id === made.id).created_at;
@@ -349,7 +365,7 @@ test('a create whose answer was lost is made once, and the pull matches it to th
 
 test('a pull never changes when a phone row was made', async (t) => {
   if (skip(t)) return;
-  const r = phone('created', A, `
+  const r = await phone('created', A, `
     await p.setupSignIn('carol'); await p.sync();
     const made = await p.NotesNative.createNote({ title: 'carol created at' });
     const before = (await p.rows()).find(x => x.id === made.id).created_at;
@@ -361,7 +377,7 @@ test('a pull never changes when a phone row was made', async (t) => {
 
 test('stress: many syncs at once on a slow network, with edits, make nothing twice', async (t) => {
   if (skip(t)) return;
-  const r = phone('stress', A, `
+  const r = await phone('stress', A, `
     await p.setupSignIn('carol');
     for (let round = 0; round < 3; round++) {
       const work = [];
@@ -380,12 +396,12 @@ test('stress: many syncs at once on a slow network, with edits, make nothing twi
 
 test("a restored copy of the database gets its own install id (a marker backups leave out)", async (t) => {
   if (skip(t)) return;
-  const first = phone('marker', A, `p.done(await p.dbn.dbInstallId?.())`);
+  const first = await phone('marker', A, `p.done(await p.dbn.dbInstallId?.())`);
   for (const f of readdirSync(dir).filter(f => f.startsWith('phone-marker') && f.endsWith('.db'))) {
     copyFileSync(join(dir, f), join(dir, f.replace('phone-marker', 'phone-restored')));
   }
-  const again = phone('marker', A, `p.done(await p.dbn.dbInstallId?.())`);
-  const restored = phone('restored', A, `p.done(await p.dbn.dbInstallId?.())`);
+  const again = await phone('marker', A, `p.done(await p.dbn.dbInstallId?.())`);
+  const restored = await phone('restored', A, `p.done(await p.dbn.dbInstallId?.())`);
   assert.ok(first);
   assert.equal(again, first, 'the same install keeps its id');
   assert.ok(restored && restored !== first, 'a copy without the marker takes a new one');
@@ -433,7 +449,7 @@ test("the previous account's setting changed offline survives another account's 
   if (skip(t)) return;
   await web(A, 'alice', 'PUT', '/api/settings', { key: 'dateFormat', value: 'EU' });
   await web(A, 'bob', 'PUT', '/api/settings', { key: 'dateFormat', value: 'US' });
-  const r = phone('setting-cancel', A, `
+  const r = await phone('setting-cancel', A, `
     await p.setupSignIn('bob'); await p.sync();
     await p.offline(async () => { p.settings.dateFormat.set('ISO'); await p.sleep(900); await p.logout(); });
     p.answerWaiting(false);
@@ -450,7 +466,7 @@ test("the previous account's setting changed offline survives another account's 
 
 test('a setting sent straight to the server is marked sent on the phone', async (t) => {
   if (skip(t)) return;
-  const r = phone('setting-sent', A, `
+  const r = await phone('setting-sent', A, `
     await p.setupSignIn('carol'); await p.sync();
     // Only the direct push: no sync can send it (and mark it) meanwhile.
     p.net.block = u => u.includes('/api/sync/');
@@ -460,11 +476,94 @@ test('a setting sent straight to the server is marked sent on the phone', async 
   assert.deepEqual(r, ['synced']);
 });
 
+test('a setting changed on the web applies on the phone with the sync; the newer change wins', async (t) => {
+  if (skip(t)) return;
+  const r = await phone('settings-live', B, `
+    await p.setupSignIn('carol'); await p.sync();
+    const { DB } = await import(p.SRC + 'lib/db.js');
+    const before = p.get(p.settings.dateFormat);
+    const told = [];
+    addEventListener('wl:setting', e => told.push(e.detail.key));
+    const web = (key, value) => p.net.web(p.S + '/api/settings', { method: 'PUT', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + p.platform.getAuthToken() }, body: JSON.stringify({ key, value }) });
+    // Changed on the phone with the direct save failing: waiting for the sync.
+    const offline = async (store, value) => { p.net.block = u => u.endsWith('/api/settings'); store.set(value); await p.sleep(900); p.net.block = null; };
+    await web('dateFormat', 'EU'); await web('noteOrder', [3, 1, 2]); await web('appearance', 'dark');
+    await offline(p.settings.timeFormat, '24h'); await p.sleep(1200); await web('timeFormat', '12h'); // the web's is newer
+    await web('startPage', '/tasks'); await p.sleep(1200); await offline(p.settings.startPage, '/labels'); // the phone's is newer
+    const at = p.net.sent.length;
+    await p.sync(); await p.sync();
+    p.done({
+      before, after: p.get(p.settings.dateFormat), order: p.get(p.settings.noteOrder), appearance: DB.getSetting('appearance', 'system'),
+      time: p.get(p.settings.timeFormat), start: p.get(p.settings.startPage),
+      told: [...new Set(told)].sort(),
+      sentBack: p.net.sent.slice(at).filter(e => e.method === 'PUT' && e.url.startsWith('/api/settings')).length,
+    });`);
+  assert.deepEqual(r, {
+    before: 'US', after: 'EU', order: [3, 1, 2], appearance: 'system', time: '12h', start: '/labels',
+    told: ['dateFormat', 'noteOrder', 'startPage', 'timeFormat'], sentBack: 0,
+  }, "no restart needed; the phone's own appearance is never the server's; the newer of two changes shows; nothing pulled is sent back");
+  const there = Object.fromEntries(B.q(`SELECT s.key, s.value FROM user_settings s JOIN users u ON u.id = s.user_id WHERE u.username = 'carol' AND s.key IN ('timeFormat', 'startPage')`).map(x => [x.key, JSON.parse(x.value)]));
+  assert.deepEqual(there, { timeFormat: '12h', startPage: '/labels' });
+});
+
+test('Clear All Settings on the web resets the phone too; a change made on the phone after it stays', async (t) => {
+  if (skip(t)) return;
+  const r = await phone('settings-reset', B, `
+    await p.setupSignIn('bob');
+    const web = (method, key, value) => p.net.web(p.S + '/api/settings', { method, headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + p.platform.getAuthToken() }, body: key ? JSON.stringify({ key, value }) : undefined });
+    for (const [k, v] of Object.entries({ dateFormat: 'EU', noteOrder: [3, 1, 2], aiAssistantName: 'Iris', labelOrder: 'used' })) await web('PUT', k, v);
+    await p.sync();
+    const before = { date: p.get(p.settings.dateFormat), name: p.get(p.settings.aiAssistantName), labels: p.get(p.settings.labelOrder) };
+    const offline = async (store, value) => { p.net.block = u => u.endsWith('/api/settings'); store.set(value); await p.sleep(900); p.net.block = null; };
+    await offline(p.settings.tasksGroupBy, 'note'); // before the reset
+    await p.sleep(2100);
+    await web('DELETE');
+    await p.sleep(2100);
+    await offline(p.settings.aiAssistantName, 'Nova'); // after it
+    // And one made on the phone while the sync's pull is out.
+    p.net.block = u => { if (u.includes('/api/sync/pull')) { p.net.block = null; p.settings.labelOrder.set('custom'); } return false; };
+    const at = p.net.sent.length;
+    await p.sync();
+    const first = { date: p.get(p.settings.dateFormat), order: p.get(p.settings.noteOrder), labels: p.get(p.settings.labelOrder) };
+    await p.sleep(1000);
+    await p.sync();
+    const there = await (await web('GET')).json();
+    const after = { date: p.get(p.settings.dateFormat), order: p.get(p.settings.noteOrder), tasks: p.get(p.settings.tasksGroupBy), name: p.get(p.settings.aiAssistantName), labels: p.get(p.settings.labelOrder) };
+    const waiting = (await p.rows('user_settings')).filter(x => x.sync_status !== 'synced').map(x => x.key);
+    const sentBack = p.net.sent.slice(at).filter(e => e.method === 'PUT' && e.url.startsWith('/api/settings')).map(e => e.url);
+    // Reset again while another account uses the phone: its copy is made
+    // again for that account, and once back the reset still applies.
+    const bobToken = p.platform.getAuthToken();
+    await p.logout(); await p.loginSignIn('carol'); await p.sync();
+    await p.net.web(p.S + '/api/settings', { method: 'DELETE', headers: { Authorization: 'Bearer ' + bobToken } });
+    await p.sleep(1100);
+    await p.logout(); await p.loginSignIn('bob'); await p.sync();
+    const back = p.get(p.settings.aiAssistantName);
+    // A change made on screen after a pull began stays over what it brings.
+    const t0 = Date.now();
+    p.settings.listGroupBy.set('label'); p.settings.startPage.set('/tasks');
+    p.settings.applyServerSettings({ startPage: '/labels', timeFormat: '24h' }, { skip: k => p.settings.changedSince(k, t0), reset: ['startPage'] });
+    const kept = { start: p.get(p.settings.startPage), time: p.get(p.settings.timeFormat), group: p.get(p.settings.listGroupBy) };
+    p.done({
+      before, first, back, kept, after, there, waiting, sentBack,
+    });`);
+  assert.deepEqual(r, {
+    before: { date: 'EU', name: 'Iris', labels: 'used' },
+    first: { date: 'US', order: [], labels: 'custom' },
+    after: { date: 'US', order: [], tasks: 'due', name: 'Nova', labels: 'custom' },
+    there: { aiAssistantName: 'Nova', labelOrder: 'custom' },
+    back: 'Trace',
+    kept: { start: '/tasks', time: '24h', group: 'label' },
+    waiting: [],
+    sentBack: ['/api/settings'],
+  }, 'back to the defaults at the sync; a change made on the phone after the reset stays and goes up (the one PUT is its own save); one made before it is reset too');
+});
+
 test("signing out stops the account's reminders; another account gets only its own once its copy is current", async (t) => {
   if (skip(t)) return;
   const soon = new Date(Date.now() + 86400000).toISOString().replace('T', ' ').slice(0, 19);
   await web(A, 'alice', 'POST', '/api/notes', { title: 'alice reminder', body_md: '', reminder_at: soon });
-  const r = phone('reminders', A, `
+  const r = await phone('reminders', A, `
     await p.setupSignIn('bob'); await p.sync();
     await p.NotesNative.createNote({ title: 'bob reminder', reminder_at: ${JSON.stringify(soon)} });
     p.reminders.rescheduleReminders(); await p.sleep(700);
@@ -480,7 +579,7 @@ test("signing out stops the account's reminders; another account gets only its o
 
 test('the diagnostic log never holds a secret, in verbose mode either', async (t) => {
   if (skip(t)) return;
-  const r = phone('log', A, `
+  const r = await phone('log', A, `
     const log = await import(p.SRC + 'lib/log-capture.js');
     log.setVerboseLogging(true);
     await p.setupSignIn('carol'); await p.sync();
@@ -497,7 +596,7 @@ test('the diagnostic log never holds a secret, in verbose mode either', async (t
 test('closing "Is This the Same Server?" without an answer clears nothing, sends nothing, and asks again', async (t) => {
   if (skip(t)) return;
   const viaLocalhost = A.base.replace('127.0.0.1', 'localhost');
-  const r = phone('dismiss', A, `
+  const r = await phone('dismiss', A, `
     p.net.noInstanceId = true;
     await p.setupSignIn('alice'); await p.sync();
     await p.offline(() => p.NotesNative.createNote({ title: 'alice waiting through a dismiss' }));
@@ -521,7 +620,7 @@ test('closing "Is This the Same Server?" without an answer clears nothing, sends
 test('Disconnect, then Connect again to the same account with Upload: only what was made since goes up, once', async (t) => {
   if (skip(t)) return;
   for (const n of [1, 2]) await note(A, 'carol', `carol before disconnect ${n}`);
-  const r = phone('reconnect', A, `
+  const r = await phone('reconnect', A, `
     await p.setupSignIn('carol'); await p.sync();
     // Settings > Server > Disconnect & Use Locally.
     await p.la?.setLocalOwner?.();
@@ -553,7 +652,7 @@ test('Disconnect, then Connect again to the same account with Upload: only what 
 
 test('a forced sync asked for while one runs runs again right after it, never alongside', async (t) => {
   if (skip(t)) return;
-  const r = phone('forced', A, `
+  const r = await phone('forced', A, `
     await p.setupSignIn('carol'); await p.sync();
     const S = p.S, tok = JSON.parse(process.env.PHONE_TOKENS)[S].carol;
     let inPull = 0, most = 0;
@@ -570,7 +669,7 @@ test('a forced sync asked for while one runs runs again right after it, never al
 
 test('a list setting changed on the phone reaches the server as a list, not as text', async (t) => {
   if (skip(t)) return;
-  const r = phone('list-setting', A, `
+  const r = await phone('list-setting', A, `
     await p.setupSignIn('carol'); await p.sync();
     await p.offline(async () => { p.settings.noteOrder.set([3, 1, 2]); p.settings.noteTemplates.set([{ id: 't1', name: 'Daily', body: 'x' }]); await p.sleep(900); });
     await p.sync(); await p.sleep(300);
@@ -582,7 +681,7 @@ test('a list setting changed on the phone reaches the server as a list, not as t
 
 test('Disconnect keeps which account the data came from; a sync meanwhile, or a restored backup, never mixes it up', async (t) => {
   if (skip(t)) return;
-  const r = phone('origin', A, `
+  const r = await phone('origin', A, `
     await p.setupSignIn('carol'); await p.sync();
     const tok = p.platform.getAuthToken();
     const me = await (await fetch(p.S + '/api/auth/me', { headers: { Authorization: 'Bearer ' + tok } })).json();
@@ -601,7 +700,7 @@ test('Disconnect keeps which account the data came from; a sync meanwhile, or a 
 test('closing "Is This the Same Server?" while connecting from Settings decides nothing', async (t) => {
   if (skip(t)) return;
   const viaLocalhost = A.base.replace('127.0.0.1', 'localhost');
-  const r = phone('connect-dismiss', A, `
+  const r = await phone('connect-dismiss', A, `
     p.net.noInstanceId = true;
     await p.setupSignIn('carol'); await p.sync();
     const tok = p.platform.getAuthToken();
@@ -614,7 +713,7 @@ test('closing "Is This the Same Server?" while connecting from Settings decides 
 
 test('a forced sync asked for before a change of account never runs after it', async (t) => {
   if (skip(t)) return;
-  const r = phone('forced-stop', A, `
+  const r = await phone('forced-stop', A, `
     await p.setupSignIn('carol'); await p.sync();
     const first = p.syncMod.fullSync(true);
     const forced = p.syncMod.fullSync(false, true, true);
@@ -634,7 +733,7 @@ const list = async (title) => web(A, 'carol', 'POST', '/api/notes', { title, kin
 test('an edit made on the phone after the note was deleted elsewhere brings it back, items and all, everywhere', async (t) => {
   if (skip(t)) return;
   const n = await list('A1 list');
-  const r = phone('a1', A, `
+  const r = await phone('a1', A, `
     await p.setupSignIn('carol'); await p.sync();
     const local = (await p.rows()).find(x => x.server_id === ${n.id});
     await p.offline(async () => {
@@ -656,7 +755,7 @@ test('an edit made on the phone after the note was deleted elsewhere brings it b
 test('an edit older than the delete is dropped on the phone, reported, and never left waiting', async (t) => {
   if (skip(t)) return;
   const n = await list('A2 list');
-  const r = phone('a2', A, `
+  const r = await phone('a2', A, `
     await p.setupSignIn('carol'); await p.sync();
     const local = (await p.rows()).find(x => x.server_id === ${n.id});
     await p.offline(async () => {
@@ -677,7 +776,7 @@ test('an edit older than the delete is dropped on the phone, reported, and never
 test('only a checklist item edited after the delete still brings the note back', async (t) => {
   if (skip(t)) return;
   const n = await list('A3 list');
-  const r = phone('a3', A, `
+  const r = await phone('a3', A, `
     await p.setupSignIn('carol'); await p.sync();
     const local = (await p.rows()).find(x => x.server_id === ${n.id});
     await p.offline(async () => {
@@ -696,7 +795,7 @@ test('only a checklist item edited after the delete still brings the note back',
 test("a row the server no longer has, or another account's, goes up once as this account's and never touches the other", async (t) => {
   if (skip(t)) return;
   const alices = await web(A, 'alice', 'POST', '/api/notes', { title: 'alice private A4', body_md: 'hers' });
-  const r = phone('a4', A, `
+  const r = await phone('a4', A, `
     await p.setupSignIn('carol'); await p.sync();
     const lost = await p.NotesNative.createNote({ title: 'A4 lost on the server' });
     const foreign = await p.NotesNative.createNote({ title: 'A4 points at alice' });
@@ -714,7 +813,7 @@ test('a backup from this account restored while connected keeps its ids, catches
   if (skip(t)) return;
   const keep = await web(A, 'carol', 'POST', '/api/notes', { title: 'B1 kept', body_md: 'v1' });
   const gone = await web(A, 'carol', 'POST', '/api/notes', { title: 'B1 deleted later', body_md: '' });
-  const r = phone('b1', A, `
+  const r = await phone('b1', A, `
     await p.setupSignIn('carol'); await p.sync();
     const { exportLocalSnapshot, importLocalSnapshot } = await import(p.SRC + 'lib/local-backup.js');
     const snap = JSON.parse(JSON.stringify(await exportLocalSnapshot({ includeImages: false })));
@@ -734,7 +833,7 @@ test("a backup from another account, or with no account, goes up as new once and
   if (skip(t)) return;
   await web(A, 'alice', 'POST', '/api/notes', { title: 'B2 alice note', body_md: 'alice body' });
   const snapFile = join(dir, 'alice-snapshot.json');
-  phone('b2-alice', A, `
+  await phone('b2-alice', A, `
     await p.setupSignIn('alice'); await p.sync();
     const one = (await p.rows()).find(x => x.title === 'B2 alice note');
     await p.NotesNative.updateNote(one.id, { body_md: 'edited in the backup' });
@@ -742,7 +841,7 @@ test("a backup from another account, or with no account, goes up as new once and
     (await import('node:fs')).writeFileSync(${JSON.stringify(snapFile)}, JSON.stringify(await exportLocalSnapshot({ includeImages: false })));
     p.done(true);`);
   const aliceBefore = A.q(`SELECT id, title, body_md, deleted_at FROM notes n WHERE user_id = (SELECT id FROM users WHERE username = 'alice') ORDER BY id`);
-  const r = phone('b2', A, `
+  const r = await phone('b2', A, `
     await p.setupSignIn('carol'); await p.sync();
     const { importLocalSnapshot } = await import(p.SRC + 'lib/local-backup.js');
     const snap = JSON.parse((await import('node:fs')).readFileSync(${JSON.stringify(snapFile)}, 'utf8'));
@@ -757,10 +856,145 @@ test("a backup from another account, or with no account, goes up as new once and
   assert.deepEqual(A.q(`SELECT id, title, body_md, deleted_at FROM notes n WHERE user_id = (SELECT id FROM users WHERE username = 'alice') ORDER BY id`), aliceBefore, "alice's notes untouched");
 });
 
+// A webhook receiver (POST /hook, each signature checked) and a stand-in
+// ntfy server (a POST anywhere else: the push's title). GET lists both.
+async function hookReceiver() {
+  const got = [], pushes = [], secrets = new Set();
+  const srv = createHttpServer((req, res) => {
+    let raw = '';
+    req.on('data', c => { raw += c; });
+    req.on('end', () => {
+      if (req.method === 'GET') { res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ got, pushes })); return; }
+      if (req.url !== '/hook') {
+        const title = String(req.headers.title || '');
+        const b = title.match(/^=\?UTF-8\?B\?(.*)\?=$/i);
+        pushes.push(b ? Buffer.from(b[1], 'base64').toString('utf8') : title);
+        res.writeHead(200).end('ok');
+        return;
+      }
+      let env = {};
+      try { env = JSON.parse(raw); } catch { /* counted as unsigned */ }
+      const sig = req.headers['x-notetrace-signature'];
+      got.push({ event: env.event, data: env.data, signed: [...secrets].some(x => sig === `sha256=${createHmac('sha256', x).update(raw).digest('hex')}`) });
+      res.writeHead(200).end('ok');
+    });
+  });
+  const port = await freePort();
+  await new Promise(r => srv.listen(port, '127.0.0.1', r));
+  return { url: `http://127.0.0.1:${port}`, got, pushes, secrets, close: () => new Promise(r => srv.close(r)) };
+}
+
+test("a backup from another account restored while connected sends no note.created and no reminder already due again; what's written after still does", { timeout: 300_000 }, async (t) => {
+  if (skip(t)) return;
+  const hooks = await hookReceiver();
+  try {
+    const C = await startServer('hooks', { WEBHOOKS_ENABLED: '1', ALLOW_PRIVATE_WEBHOOK_URLS: '1', API_RATE_LIMIT_PER_MIN: '1000' });
+    const made = await web(C, 'alice', 'POST', '/api/admin/webhooks', { url: `${hooks.url}/hook`, events: ['note.created', 'reminder.fired'] });
+    assert.ok(made.secret, JSON.stringify(made));
+    hooks.secrets.add(made.secret);
+    await web(C, 'alice', 'PUT', '/api/settings/bulk', { settings: { notifPushService: 'ntfy', ntfyUrl: hooks.url, ntfyTopic: 'restore-test' } });
+    // Bob's backup, taken on his phone: three notes, one whose reminder came
+    // due half an hour ago (his phone showed it) and one still to come.
+    const snapFile = join(dir, 'bob-hooks-snapshot.json');
+    await phone('hooks-bob', C, `
+      await p.setupSignIn('bob');
+      await p.offline(async () => {
+        for (const n of [1, 2, 3]) await p.NotesNative.createNote({ title: 'Restored ' + n, body_md: 'from the backup' });
+        await p.NotesNative.createNote({ title: 'Restored, already due', reminder_at: new Date(Date.now() - 30 * 60000).toISOString() });
+        await p.NotesNative.createNote({ title: 'Restored, still to come', reminder_at: new Date(Date.now() + 90000).toISOString() });
+      });
+      const { exportLocalSnapshot } = await import(p.SRC + 'lib/local-backup.js');
+      (await import('node:fs')).writeFileSync(${JSON.stringify(snapFile)}, JSON.stringify(await exportLocalSnapshot({ includeImages: false })));
+      p.done(true);`);
+    // What reached the receiver since `from`, once it goes quiet.
+    const created = async (from) => {
+      let last = -1;
+      for (let i = 0; i < 40 && hooks.got.length !== last; i++) { last = hooks.got.length; await sleep(300); }
+      return hooks.got.slice(from).filter(d => d.event === 'note.created').map(d => d.data.title).sort();
+    };
+    // Alice restores it into her connected app.
+    const from = hooks.got.length;
+    const r = await phone('hooks-alice', C, `
+      await p.setupSignIn('alice'); await p.sync();
+      const { importLocalSnapshot } = await import(p.SRC + 'lib/local-backup.js');
+      const snap = JSON.parse((await import('node:fs')).readFileSync(${JSON.stringify(snapFile)}, 'utf8'));
+      const as = (await importLocalSnapshot(snap)).as;
+      await p.sync(); await p.sync();
+      p.done({ as, waiting: await p.waiting() });`);
+    assert.deepEqual(r, { as: 'other', waiting: 0 });
+    assert.deepEqual(await created(from), [], 'the restore sent no note.created');
+    // Then, on the same phone, she writes a note, its reminder due half an
+    // hour ago too.
+    const next = hooks.got.length;
+    const w = await phone('hooks-alice', C, `
+      await p.loginSignIn('alice');
+      await p.NotesNative.createNote({ title: 'Written now, due', reminder_at: new Date(Date.now() - 30 * 60000).toISOString() });
+      await p.sync();
+      p.done({ waiting: await p.waiting() });`);
+    assert.deepEqual(w, { waiting: 0 });
+    assert.deepEqual(await created(next), ['Written now, due'], 'a note written after it sends one');
+    assert.deepEqual(owners(C, 'Restored 1'), ['alice'], 'the backup went up');
+    // The scheduler looks every minute: wait for the two that should come.
+    const fired = () => hooks.got.filter(d => d.event === 'reminder.fired').map(d => d.data.title);
+    for (let i = 0; i < 400 && !(fired().includes('Written now, due') && fired().includes('Restored, still to come')); i++) await sleep(500);
+    await sleep(1500);
+    assert.deepEqual(fired().sort(), ['Restored, still to come', 'Written now, due']);
+    assert.ok(hooks.pushes.some(x => x.includes('Written now, due')), 'ntfy got the note written now');
+    assert.ok(hooks.pushes.some(x => x.includes('Restored, still to come')), 'ntfy got the restored reminder still to come');
+    assert.ok(!hooks.pushes.some(x => x.includes('Restored, already due')), 'ntfy got nothing for the restored reminder already due');
+    assert.ok(hooks.got.every(d => d.signed), 'every delivery signed');
+  } finally { await hooks.close(); }
+});
+
+test("a backup from this account restored while connected: its notes that go up as new (never synced) send no note.created", { timeout: 120_000 }, async (t) => {
+  if (skip(t)) return;
+  const hooks = await hookReceiver();
+  try {
+    const D = await startServer('hooks-same', { WEBHOOKS_ENABLED: '1', ALLOW_PRIVATE_WEBHOOK_URLS: '1', API_RATE_LIMIT_PER_MIN: '1000' });
+    const made = await web(D, 'alice', 'POST', '/api/admin/webhooks', { url: `${hooks.url}/hook`, events: ['note.created'] });
+    hooks.secrets.add(made.secret);
+    const created = async (from) => {
+      let last = -1;
+      for (let i = 0; i < 40 && hooks.got.length !== last; i++) { last = hooks.got.length; await sleep(300); }
+      return hooks.got.slice(from).filter(d => d.event === 'note.created').map(d => d.data.title).sort();
+    };
+    const snapFile = join(dir, 'alice-same-snapshot.json');
+    const first = hooks.got.length;
+    await phone('hooks-same', D, `
+      await p.setupSignIn('alice');
+      await p.NotesNative.createNote({ title: 'Same synced' });
+      await p.sync();
+      await p.offline(async () => { await p.NotesNative.createNote({ title: 'Same never synced' }); });
+      const { exportLocalSnapshot } = await import(p.SRC + 'lib/local-backup.js');
+      (await import('node:fs')).writeFileSync(${JSON.stringify(snapFile)}, JSON.stringify(await exportLocalSnapshot({ includeImages: false })));
+      p.done(true);`);
+    assert.deepEqual(await created(first), ['Same synced'], 'written on the phone while connected: one');
+    const from = hooks.got.length;
+    const r = await phone('hooks-same', D, `
+      await p.loginSignIn('alice');
+      const { importLocalSnapshot } = await import(p.SRC + 'lib/local-backup.js');
+      const snap = JSON.parse((await import('node:fs')).readFileSync(${JSON.stringify(snapFile)}, 'utf8'));
+      const as = (await importLocalSnapshot(snap)).as;
+      await p.sync(); await p.sync(); await p.sync();
+      p.done({ as, waiting: await p.waiting() });`);
+    assert.deepEqual(r, { as: 'same', waiting: 0 });
+    assert.deepEqual(owners(D, 'Same synced'), ['alice'], 'still once');
+    assert.deepEqual(owners(D, 'Same never synced'), ['alice'], 'up once');
+    assert.deepEqual(await created(from), [], 'the restore sent no note.created');
+    const next = hooks.got.length;
+    await phone('hooks-same', D, `
+      await p.loginSignIn('alice');
+      await p.NotesNative.createNote({ title: 'Same written after' });
+      await p.sync();
+      p.done(true);`);
+    assert.deepEqual(await created(next), ['Same written after'], 'a note written after it sends one');
+  } finally { await hooks.close(); }
+});
+
 test("deleting a note forever on the phone deletes it on the server, quietly, and never brings it back", async (t) => {
   if (skip(t)) return;
   const n = await list('A5 list');
-  const r = phone('a5', A, `
+  const r = await phone('a5', A, `
     await p.setupSignIn('carol'); await p.sync();
     const local = (await p.rows()).find(x => x.server_id === ${n.id});
     await p.NotesNative.trashNote(local.id);
@@ -774,7 +1008,7 @@ test("deleting a note forever on the phone deletes it on the server, quietly, an
 test("a note that points at another account's note goes up as this account's with its items, and the other account's stays as it was", async (t) => {
   if (skip(t)) return;
   const alices = await web(A, 'alice', 'POST', '/api/notes', { title: 'alice list A6', kind: 'checklist', items: [{ text: 'hers' }] });
-  const r = phone('a6', A, `
+  const r = await phone('a6', A, `
     await p.setupSignIn('carol'); await p.sync();
     const mine = await p.offline(() => p.NotesNative.createNote({ title: 'A6 points at alice', kind: 'checklist', items: [{ text: 'tea' }, { text: 'jam' }] }));
     await p.db.run('UPDATE notes SET server_id = ? WHERE id = ?', [${alices.id}, mine.id]);
@@ -790,7 +1024,7 @@ test("a note that points at another account's note goes up as this account's wit
 test('a note edit older than the delete with an item edit newer than it: the note comes back with both', async (t) => {
   if (skip(t)) return;
   const n = await list('A7 list');
-  const r = phone('a7', A, `
+  const r = await phone('a7', A, `
     await p.setupSignIn('carol'); await p.sync();
     const local = (await p.rows()).find(x => x.server_id === ${n.id});
     await p.offline(async () => {
@@ -812,7 +1046,7 @@ test('a note edit older than the delete with an item edit newer than it: the not
 test('a backup taken in local mode after a Disconnect from this account counts as this account\'s', async (t) => {
   if (skip(t)) return;
   await web(A, 'carol', 'POST', '/api/notes', { title: 'B4 from the web', body_md: '' });
-  const r = phone('b4', A, `
+  const r = await phone('b4', A, `
     await p.setupSignIn('carol'); await p.sync();
     await p.la.setLocalOwner();
     const { exportLocalSnapshot, importLocalSnapshot } = await import(p.SRC + 'lib/local-backup.js');
@@ -841,12 +1075,12 @@ test('chat cleared on the web leaves the phone at the next sync, and only that a
   if (skip(t)) return;
   for (const m of ['bob asks 1', 'bob asks 2']) await chat(A, 'bob', m);
   await chat(A, 'alice', 'alice asks');
-  const first = phone('chat-bob', A, `
+  const first = await phone('chat-bob', A, `
     await p.setupSignIn('bob'); await p.sync();
     p.done((await p.rows('ai_chat_history')).map(r => r.content));`);
   await web(A, 'bob', 'DELETE', '/api/ai/history');
   await chat(A, 'bob', 'bob asks again');
-  const after = phone('chat-bob', A, `
+  const after = await phone('chat-bob', A, `
     await p.loginSignIn('bob'); await p.sync();
     p.done((await p.rows('ai_chat_history')).map(r => r.content));`);
   assert.deepEqual(first, ['bob asks 1', 'bob asks 2']);
@@ -857,13 +1091,13 @@ test('chat cleared on the web leaves the phone at the next sync, and only that a
 test('chat cleared while the phone was disconnected is gone after it connects again', async (t) => {
   if (skip(t)) return;
   await chat(A, 'carol', 'carol asks before');
-  const before = phone('chat-carol', A, `
+  const before = await phone('chat-carol', A, `
     await p.setupSignIn('carol'); await p.sync();
     await p.la?.setLocalOwner?.();
     p.platform.setServerUrl(null); p.platform.setAuthToken(null); p.platform.setNativeMode('local');
     p.done((await p.rows('ai_chat_history')).map(r => r.content));`);
   await web(A, 'carol', 'DELETE', '/api/ai/history');
-  const after = phone('chat-carol', A, `
+  const after = await phone('chat-carol', A, `
     // Settings > Server > Connect as carol, Upload Phone to Server.
     const tok = JSON.parse(process.env.PHONE_TOKENS)[p.S].carol;
     p.platform.setAuthToken(tok);
@@ -884,12 +1118,12 @@ test('chat cleared while the phone was disconnected is gone after it connects ag
 test('Upload to another account takes the chat once; chat cleared before never goes', async (t) => {
   if (skip(t)) return;
   for (const m of ['alice on b asks 1', 'alice on b asks 2']) await chat(B, 'alice', m);
-  phone('chat-move', B, `
+  await phone('chat-move', B, `
     await p.setupSignIn('alice'); await p.sync();
     p.done(null);`);
   await web(B, 'alice', 'DELETE', '/api/ai/history');
   await chat(B, 'alice', 'alice on b keeps');
-  const r = phone('chat-move', B, `
+  const r = await phone('chat-move', B, `
     await p.loginSignIn('alice'); await p.sync();
     const left = (await p.rows('ai_chat_history')).map(r => r.content);
     // Disconnect, then Connect to server A as bob with Upload.
@@ -926,7 +1160,7 @@ test('a phone can send chat the server already has, and new chat, without an err
 test('Push All after chat was cleared on the web leaves nothing waiting and brings nothing back', async (t) => {
   if (skip(t)) return;
   for (const m of ['carol push all 1', 'carol push all 2']) await chat(B, 'carol', m);
-  const r = phone('chat-pushall', B, `
+  const r = await phone('chat-pushall', B, `
     await p.setupSignIn('carol'); await p.sync();
     const had = (await p.rows('ai_chat_history')).filter(r => r.content.startsWith('carol push all')).length;
     await fetch(p.S + '/api/ai/history', { method: 'DELETE', headers: { Authorization: 'Bearer ' + p.platform.getAuthToken(), 'X-CSRF-Token': 'test' } });
@@ -957,7 +1191,7 @@ test('a phone sending chat the server has deleted gets an answer, so it stops se
 test('a backup of this account restored after Clear Chat puts the chat back, once', async (t) => {
   if (skip(t)) return;
   for (const m of ['carol restore 1', 'carol restore 2']) await chat(A, 'carol', m);
-  const r = phone('chat-restore', A, `
+  const r = await phone('chat-restore', A, `
     await p.setupSignIn('carol'); await p.sync();
     const { exportLocalSnapshot, importLocalSnapshot } = await import(p.SRC + 'lib/local-backup.js');
     const snap = JSON.parse(JSON.stringify(await exportLocalSnapshot({ includeImages: false })));
@@ -985,7 +1219,7 @@ test("every pull lists the account's chat as it is now, and only that account's"
 
 test('one 30s sync loop, stopped while the app is hidden or paused', async (t) => {
   if (skip(t)) return;
-  const r = phone('loop', A, `
+  const r = await phone('loop', A, `
     await p.setupSignIn('alice'); await p.sync();
     const docL = {}, appL = {};
     globalThis.document = { hidden: false, visibilityState: 'visible', addEventListener(t, f) { (docL[t] ||= []).push(f); }, removeEventListener() {} };
@@ -1017,8 +1251,14 @@ test('one 30s sync loop, stopped while the app is hidden or paused', async (t) =
 
 test('a sync with nothing new reads little and writes nothing but the pull cursor', async (t) => {
   if (skip(t)) return;
-  const r = phone('idle', A, `
+  const r = await phone('idle', A, `
     await p.setupSignIn('alice'); await p.sync(); await p.sync();
+    // Sign-in starts work of its own a moment later (the reminders, which
+    // read the notes and empty old trash, and a sync of its own); on a slow
+    // run it lands in the sync measured below. Measure once the phone has
+    // been quiet for a moment: no database calls for 500 ms.
+    globalThis.__sqlCalls = [];
+    for (let seen = -1, i = 0; i < 60 && seen !== globalThis.__sqlCalls.length; i++) { seen = globalThis.__sqlCalls.length; await p.sleep(500); }
     globalThis.__sqlCalls = [];
     const before = p.mod.net.sent.length;
     await p.sync();
@@ -1035,4 +1275,189 @@ test('a sync with nothing new reads little and writes nothing but the pull curso
   assert.equal(r.writes.length, 1, 'only the pull cursor moves: ' + JSON.stringify(r.writes));
   assert.deepEqual(r.scans, [], 'every attachment read again');
   assert.ok(r.calls <= 20, `an idle sync costs ${r.calls} database calls`);
+});
+
+// ── Two edits of one row, field by field (server/lib/field-sync.js) ───
+
+test('an offline edit on the phone keeps a later rename on the web, and the phone shows both', async (t) => {
+  if (skip(t)) return;
+  const n = await web(A, 'carol', 'POST', '/api/notes', { title: 'F1 plan', body_md: 'draft' });
+  const r = await phone('f1', A, `
+    await p.setupSignIn('carol'); await p.sync();
+    const local = (await p.rows()).find(x => x.server_id === ${n.id});
+    await p.offline(async () => {
+      await p.NotesNative.updateNote(local.id, { color: 'sky' });
+      await p.sleep(1100);
+      // Renamed on the web after the phone's edit, before the phone syncs.
+      await p.net.web(p.S + '/api/notes/${n.id}', { method: 'PATCH', headers: { Authorization: 'Bearer ' + p.platform.getAuthToken(), 'Content-Type': 'application/json' }, body: JSON.stringify({ title: 'F1 plan for May' }) });
+      await p.sleep(1100);
+      // And the text edited here later still: a later edit of another field.
+      await p.NotesNative.updateNote(local.id, { body_md: 'draft two' });
+    });
+    await p.sync(); await p.sync();
+    const row = (await p.rows()).find(x => x.server_id === ${n.id});
+    p.done({ title: row.title, body: row.body_md, color: row.color, waiting: await p.waiting() });`);
+  assert.deepEqual(r, { title: 'F1 plan for May', body: 'draft two', color: 'sky', waiting: 0 });
+  assert.deepEqual(A.q('SELECT title, body_md, color FROM notes WHERE id = ?', n.id), [{ title: 'F1 plan for May', body_md: 'draft two', color: 'sky' }]);
+});
+
+test('ticking an item on the phone keeps its wording changed on the web; the phone gets the wording', async (t) => {
+  if (skip(t)) return;
+  const n = await web(A, 'carol', 'POST', '/api/notes', { title: 'F2 list', kind: 'checklist', items: [{ uuid: 'f2-eggs', text: 'eggs' }] });
+  const r = await phone('f2', A, `
+    await p.setupSignIn('carol'); await p.sync();
+    const local = (await p.rows()).find(x => x.server_id === ${n.id});
+    await p.offline(async () => {
+      await p.net.web(p.S + '/api/notes/${n.id}/items/f2-eggs', { method: 'PATCH', headers: { Authorization: 'Bearer ' + p.platform.getAuthToken(), 'Content-Type': 'application/json' }, body: JSON.stringify({ text: 'a dozen eggs' }) });
+      await p.sleep(1100);
+      await p.NotesNative.updateItem(local.id, 'f2-eggs', { checked: true });
+    });
+    await p.sync(); await p.sync();
+    const it = (await p.rows('checklist_items')).find(x => x.uuid === 'f2-eggs');
+    p.done({ text: it.text, checked: it.checked, waiting: await p.waiting() });`);
+  assert.deepEqual(r, { text: 'a dozen eggs', checked: 1, waiting: 0 });
+  assert.deepEqual(A.q(`SELECT text, checked FROM checklist_items WHERE uuid = 'f2-eggs'`), [{ text: 'a dozen eggs', checked: 1 }]);
+});
+
+test('after the update, notes the phone had from before say what their first edit changed', async (t) => {
+  if (skip(t)) return;
+  const n = await web(A, 'carol', 'POST', '/api/notes', { title: 'F3 old', body_md: 'before' });
+  const r = await phone('f3', A, `
+    await p.setupSignIn('carol'); await p.sync();
+    // As an app from before left it: synced, no copy of the server's kept.
+    await p.db.run('UPDATE notes SET server_base = NULL', []);
+    await p.db.run("DELETE FROM sync_meta WHERE key = 'server_bases_done'", []);
+    await p.sync();
+    const local = (await p.rows()).find(x => x.server_id === ${n.id});
+    await p.offline(async () => {
+      await p.net.web(p.S + '/api/notes/${n.id}', { method: 'PATCH', headers: { Authorization: 'Bearer ' + p.platform.getAuthToken(), 'Content-Type': 'application/json' }, body: JSON.stringify({ title: 'F3 renamed' }) });
+      await p.sleep(1100);
+      await p.NotesNative.updateNote(local.id, { body_md: 'after' });
+    });
+    await p.sync(); await p.sync();
+    const row = (await p.rows()).find(x => x.server_id === ${n.id});
+    p.done({ title: row.title, body: row.body_md });`);
+  assert.deepEqual(r, { title: 'F3 renamed', body: 'after' });
+  assert.deepEqual(A.q('SELECT title, body_md FROM notes WHERE id = ?', n.id), [{ title: 'F3 renamed', body_md: 'after' }]);
+});
+
+test("a title changed offline before a later rename on the web, then the text changed: the web's title stays", async (t) => {
+  if (skip(t)) return;
+  const n = await web(A, 'carol', 'POST', '/api/notes', { title: 'F4 plan', body_md: 'one' });
+  const r = await phone('f4', A, `
+    await p.setupSignIn('carol'); await p.sync();
+    const local = (await p.rows()).find(x => x.server_id === ${n.id});
+    await p.offline(async () => {
+      await p.NotesNative.updateNote(local.id, { title: 'F4 phone title' });
+      await p.sleep(1100);
+      await p.net.web(p.S + '/api/notes/${n.id}', { method: 'PATCH', headers: { Authorization: 'Bearer ' + p.platform.getAuthToken(), 'Content-Type': 'application/json' }, body: JSON.stringify({ title: 'F4 web title' }) });
+      await p.sleep(1100);
+      await p.NotesNative.updateNote(local.id, { body_md: 'one, two' });
+    });
+    await p.sync(); await p.sync();
+    const row = (await p.rows()).find(x => x.server_id === ${n.id});
+    const left = (await p.db.query('SELECT COUNT(*) AS n FROM edit_times', [])).values[0].n;
+    p.done({ title: row.title, body: row.body_md, left });`);
+  assert.deepEqual(r, { title: 'F4 web title', body: 'one, two', left: 0 });
+});
+
+test('an edit undone while its push is out still goes up (it differs from what went up)', async (t) => {
+  if (skip(t)) return;
+  const n = await web(A, 'carol', 'POST', '/api/notes', { title: 'F5 note', body_md: 'A' });
+  const r = await phone('f5undo', A, `
+    await p.setupSignIn('carol'); await p.sync();
+    const local = (await p.rows()).find(x => x.server_id === ${n.id});
+    await p.sleep(1100);
+    await p.NotesNative.updateNote(local.id, { body_md: 'Ax' });
+    // Undone while the push that carries 'Ax' is out.
+    let hook = async () => { await p.sleep(1100); await p.NotesNative.updateNote(local.id, { body_md: 'A' }); };
+    const f0 = globalThis.fetch;
+    globalThis.fetch = async (u, i) => { const res = await f0(u, i); if (hook && String(u).includes('/api/sync/push')) { const h = hook; hook = null; await h(); } return res; };
+    await p.sync(); await p.sleep(1100); await p.sync(); await p.sync();
+    const row = (await p.rows()).find(x => x.server_id === ${n.id});
+    p.done({ phone: row.body_md });`);
+  const server = A.q('SELECT body_md FROM notes WHERE id = ?', n.id)[0].body_md;
+  assert.deepEqual({ phone: r.phone, server }, { phone: 'A', server: 'A' });
+});
+
+// A note changed offline before the update and still waiting (no copy of
+// the server's kept) went up whole at the time of the next change made
+// after the update: the earlier change's copy then put back a rename made
+// elsewhere in between. Each field now goes with its own time.
+test('a note changed before the update and again after keeps each change its own time', async (t) => {
+  if (skip(t)) return;
+  const n = await web(A, 'carol', 'POST', '/api/notes', { title: 'F6 plan', body_md: 'one', color: null });
+  const r = await phone('f6mixed', A, `
+    await p.setupSignIn('carol'); await p.sync();
+    const local = (await p.rows()).find(x => x.server_id === ${n.id});
+    await p.offline(async () => {
+      // Changed by the app before the update: waiting, nothing kept.
+      await p.NotesNative.updateNote(local.id, { color: 'sky' });
+      await p.db.run('UPDATE notes SET server_base = NULL', []);
+      await p.db.run('DELETE FROM edit_times', []);
+      await p.sleep(2100);
+      await p.net.web(p.S + '/api/notes/${n.id}', { method: 'PATCH', headers: { Authorization: 'Bearer ' + p.platform.getAuthToken(), 'Content-Type': 'application/json' }, body: JSON.stringify({ title: 'F6 plan for June' }) });
+      await p.sleep(2100);
+      // Changed again after the update.
+      await p.NotesNative.updateNote(local.id, { body_md: 'one, two' });
+    });
+    await p.sync(); await p.sync();
+    const row = (await p.rows()).find(x => x.server_id === ${n.id});
+    p.done({ title: row.title, body: row.body_md, color: row.color });`);
+  const want = { title: 'F6 plan for June', body: 'one, two', color: 'sky' };
+  assert.deepEqual(A.q('SELECT title, body_md AS body, color FROM notes WHERE id = ?', n.id)[0], want);
+  assert.deepEqual(r, want);
+});
+
+// Closing the editor on the phone renamed the [[links]] by writing the
+// editor's title again: a rename that came down from the server since the
+// editor's last save was put back, and went up as the newest edit.
+test("closing the editor on the phone after a rename came down keeps that rename, and links follow it", async (t) => {
+  if (skip(t)) return;
+  const home = await web(A, 'carol', 'POST', '/api/notes', { title: 'F7 home', body_md: 'see [[F7 old]]' });
+  const n = await web(A, 'carol', 'POST', '/api/notes', { title: 'F7 old', body_md: 'x' });
+  const r = await phone('f7close', A, `
+    await p.setupSignIn('carol'); await p.sync();
+    const local = (await p.rows()).find(x => x.server_id === ${n.id});
+    // The editor's autosave renames it here.
+    await p.NotesNative.updateNote(local.id, { title: 'F7 phone', rename_links: false });
+    await p.sync();
+    await p.sleep(1100);
+    // Renamed on the web, and pulled.
+    await p.net.web(p.S + '/api/notes/${n.id}', { method: 'PATCH', headers: { Authorization: 'Bearer ' + p.platform.getAuthToken(), 'Content-Type': 'application/json' }, body: JSON.stringify({ title: 'F7 web', rename_links: false }) });
+    await p.sleep(1100);
+    await p.sync();
+    // The editor closes, with the title it last saved.
+    await p.NotesNative.updateNote(local.id, { title: 'F7 phone', rename_links_from: 'F7 old', links_only: true });
+    await p.sync(); await p.sync();
+    const rows = await p.rows();
+    p.done({ title: rows.find(x => x.server_id === ${n.id}).title, home: rows.find(x => x.server_id === ${home.id}).body_md });`);
+  assert.deepEqual(r, { title: 'F7 web', home: 'see [[F7 web]]' });
+  assert.deepEqual(A.q('SELECT title FROM notes WHERE id = ?', n.id), [{ title: 'F7 web' }]);
+  assert.deepEqual(A.q('SELECT body_md FROM notes WHERE id = ?', home.id), [{ body_md: 'see [[F7 web]]' }]);
+});
+
+// A label put on a note from a list shown before a pull took off the label
+// the pull brought (the whole set was written). Only what changed changes.
+test('a label put on from a list shown before a pull keeps the label the pull brought', async (t) => {
+  if (skip(t)) return;
+  const la = await web(A, 'carol', 'POST', '/api/labels', { name: 'F8 a' });
+  const lb = await web(A, 'carol', 'POST', '/api/labels', { name: 'F8 b' });
+  const lc = await web(A, 'carol', 'POST', '/api/labels', { name: 'F8 c' });
+  const n = await web(A, 'carol', 'POST', '/api/notes', { title: 'F8 note', body_md: 'x', labels: [la.id] });
+  const r = await phone('f8labels', A, `
+    await p.setupSignIn('carol'); await p.sync();
+    const local = (await p.rows()).find(x => x.server_id === ${n.id});
+    const lid = async sid => (await p.rows('labels')).find(x => x.server_id === sid).id;
+    const shown = [await lid(${la.id})];
+    // Put on elsewhere, and pulled while the list was open.
+    await p.net.web(p.S + '/api/notes/${n.id}', { method: 'PATCH', headers: { Authorization: 'Bearer ' + p.platform.getAuthToken(), 'Content-Type': 'application/json' }, body: JSON.stringify({ labels: [${la.id}, ${lb.id}] }) });
+    await p.sleep(1100);
+    await p.sync();
+    await p.NotesNative.updateNote(local.id, { labels: [...shown, await lid(${lc.id})], labels_from: shown });
+    await p.sync(); await p.sync();
+    p.done();`);
+  void r;
+  const on = A.q(`SELECT label_id FROM note_labels WHERE note_id = ? AND deleted_at IS NULL ORDER BY label_id`, n.id).map(x => x.label_id);
+  assert.deepEqual(on, [la.id, lb.id, lc.id].sort((x, y) => x - y));
 });

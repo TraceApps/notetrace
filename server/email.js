@@ -5,25 +5,21 @@ import { logger } from './logger.js';
 /** Seed app_config from env vars at startup (env vars take priority) */
 export function seedSmtpFromEnv() {
   const map = {
-    SMTP_HOST:   'smtp_host',
-    SMTP_PORT:   'smtp_port',
-    SMTP_SECURE: 'smtp_secure',
-    SMTP_USER:   'smtp_user',
-    SMTP_PASS:   'smtp_pass',
-    SMTP_FROM:   'smtp_from',
+    SMTP_HOST: 'smtp_host', SMTP_PORT: 'smtp_port', SMTP_SECURE: 'smtp_secure',
+    SMTP_USER: 'smtp_user', SMTP_PASS: 'smtp_pass', SMTP_FROM:   'smtp_from',
   };
-  const upsert = db.prepare(
-    'INSERT INTO app_config (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value'
-  );
-  let locked = false;
+  const upsert = db.prepare('INSERT INTO app_config (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value');
+  // Only lock if the primary SMTP_HOST is actually set (non-empty).
+  // Other vars like SMTP_PORT may have docker-compose defaults that
+  // shouldn't trigger the lock on their own.
+  const hostVal = process.env.SMTP_HOST;
+  const locked = hostVal != null && hostVal !== '';
   for (const [envKey, dbKey] of Object.entries(map)) {
-    if (process.env[envKey] != null) {
-      upsert.run(dbKey, process.env[envKey]);
-      locked = true;
-    }
+    const val = process.env[envKey];
+    if (val != null && val !== '') upsert.run(dbKey, val);
   }
-  // Store lock flag so clients can disable the UI fields
   if (locked) upsert.run('smtp_env_locked', 'true');
+  else db.prepare("DELETE FROM app_config WHERE key = 'smtp_env_locked'").run();
 }
 
 export function isSmtpEnvLocked() {
@@ -304,5 +300,32 @@ export async function sendInvite(email, inviteUrl, inviterName) {
     subject: `You've been invited to NoteTrace`,
     html: emailWrapper(origin, body, null, `${_escapeHtml(inviterName || 'Someone')} invited you to NoteTrace, accept within 7 days.`),
     text: `${inviterName ? inviterName + ' has invited you' : "You've been invited"} to join NoteTrace.\n\nAccept your invitation:\n${inviteUrl}\n\nThis invite expires in 7 days.`,
+  });
+}
+
+// ── Two-step sign-in changed (nutritrace#222) ──────────────────────────────
+// Turned on or off, reset, new recovery codes, a recovery code used: said so
+// the person notices a change they didn't make. Never a code or a secret.
+export async function sendTwoStepNotice(email, { title, message, appUrl }) {
+  if (!email) return;
+  let origin = '';
+  try { origin = appUrl ? new URL(appUrl).origin : ''; } catch { origin = ''; }
+  const body = `
+    ${greeting(null)}
+    <p class="nt-heading" style="margin:0 0 10px;font-size:20px;font-weight:700;color:#FFFFFF;line-height:1.3;">
+      ${_escapeHtml(title)}
+    </p>
+    <p class="nt-body-txt" style="margin:0 0 16px;font-size:15px;color:#8A93A8;line-height:1.7;">
+      ${_escapeHtml(message)}
+    </p>
+    <p class="nt-body-txt" style="margin:0 0 28px;font-size:15px;color:#8A93A8;line-height:1.7;">
+      If this wasn&rsquo;t you, change your password and tell your NoteTrace admin.
+    </p>
+    ${appUrl ? ctaButton(appUrl, 'Open NoteTrace') : ''}`;
+  await sendMail({
+    to: email,
+    subject: `NoteTrace: ${title}`,
+    html: emailWrapper(origin, body, null, message),
+    text: `${message}\n\nIf this wasn't you, change your password and tell your NoteTrace admin.${appUrl ? `\n\n${appUrl}` : ''}`,
   });
 }

@@ -22,11 +22,13 @@ const SERVER_SKIP = {
   password_reset_tokens: 'single use, expire quickly',
   notification_log: 'restoring it would re-fire or silence notifications',
   link_previews: 'a cache that refills itself',
+  api_idempotency: 'public API retry answers, kept a day',
 };
 // Left out of the Android local backup on purpose.
 const LOCAL_SKIP = {
   sync_log: 'what this device still owes the server',
   sync_meta: 'this device\'s sync bookkeeping',
+  edit_times: 'when fields were changed here and not sent yet: this device\'s sync bookkeeping',
 };
 
 test('the server backup covers every table it should', () => {

@@ -13,6 +13,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { TIMED_TRANSCRIBE_PROMPT, parseTimedText, fromVerboseJson, mergePieces, whisperStyle, transcribeLimitBytes, chunkSeconds } from './transcript.js';
 import { splitAudio, probeDurationMs } from './audio-tools.js';
+import { contentText, REPLY_MAX_TOKENS, sendWithLengthFallback, stoppedShort, stoppedShortError } from './trace-reply.js';
 
 export const TRANSCRIBE_PROMPT = 'Transcribe this audio exactly, in its own language. Reply with only the transcript. If there is no speech, reply NONE.';
 export const IMAGE_TEXT_PROMPT = 'Read all the text in this image, in reading order, keeping line breaks. Reply with only the text. If there is no readable text, reply NONE.';
@@ -99,15 +100,23 @@ export async function readImageText(cfg, { base64, mime }) {
   const provider = cfg.provider;
   if (!canReadImages(provider)) throw new Error('This AI provider can\'t read images.');
   if (provider === 'claude') {
-    const res = await fetch('https://api.anthropic.com/v1/messages', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'x-api-key': cfg.apiKey, 'anthropic-version': '2023-06-01' },
-      body: JSON.stringify({
-        model: cfg.model, max_tokens: 2000,
-        messages: [{ role: 'user', content: [{ type: 'image', source: { type: 'base64', media_type: mime, data: base64 } }, { type: 'text', text: IMAGE_TEXT_PROMPT }] }],
-      }),
+    // Room for the model's thinking as well as the text (it was 2,000, which
+    // a newer model can spend before it writes a word).
+    const body = {
+      model: cfg.model, max_tokens: REPLY_MAX_TOKENS,
+      messages: [{ role: 'user', content: [{ type: 'image', source: { type: 'base64', media_type: mime, data: base64 } }, { type: 'text', text: IMAGE_TEXT_PROMPT }] }],
+    };
+    const { ok, status, data } = await sendWithLengthFallback(body, async (b) => {
+      const res = await fetch('https://api.anthropic.com/v1/messages', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-api-key': cfg.apiKey, 'anthropic-version': '2023-06-01' },
+        body: JSON.stringify(b),
+      });
+      return { ok: res.ok, status: res.status, data: await res.json().catch(() => ({})) };
     });
-    const data = await _json(res, 'Reading the image');
+    if (!ok) throw new Error(data.error?.message || `Reading the image failed (${status})`);
+    const short = stoppedShort('claude', data);
+    if (short && short !== 'empty') throw stoppedShortError(short);
     return cleanExtracted(data.content?.map(c => c.text || '').join('') || '');
   }
   if (provider === 'gemini') {
@@ -131,5 +140,5 @@ export async function readImageText(cfg, { base64, mime }) {
     }),
   });
   const data = await _json(res, 'Reading the image');
-  return cleanExtracted(data.choices?.[0]?.message?.content || '');
+  return cleanExtracted(contentText(data.choices?.[0]?.message?.content));
 }

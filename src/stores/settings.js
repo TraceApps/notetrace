@@ -1,5 +1,9 @@
 import { writable, get, derived } from 'svelte/store';
+import { pickInitialLocale } from '../i18n/index.js';
 import { DB } from '../lib/db.js';
+import { regionalDefault, rememberInstanceDefaults } from '../lib/regional-defaults.js';
+import { REGIONAL_OPTIONS } from '../../server/lib/regional-options.js';
+import { settingScope } from '../lib/setting-key.js';
 
 const _dlog = import.meta.env.DEV
   ? console.log
@@ -61,6 +65,7 @@ export const DEVICE_PREFS = new Set([
 const SERVER_SETTINGS = USER_PREFS;
 
 import { isNative, getServerUrl, getAuthToken, apiUrl } from '../lib/platform.js';
+import { bannerTextColor, parseColor } from '../lib/banner-text.js';
 
 function _settingsUrl() { return apiUrl('/api/settings'); }
 
@@ -81,6 +86,10 @@ const _recentlyChanged = new Map();
 export function isRecentlyChanged(key) {
   const ts = _recentlyChanged.get(key);
   return ts && Date.now() - ts < 10000;
+}
+/** Whether `key` was changed on this screen at or after `at` (ms). */
+export function changedSince(key, at) {
+  return (_recentlyChanged.get(key) ?? -Infinity) >= at;
 }
 let _suppressSync = false;
 
@@ -238,6 +247,35 @@ async function _mirrorServerSettings(serverSettings) {
   }
 }
 
+/**
+ * The server's values into this device's settings, the setting stores
+ * following at once (wl:setting); nothing is sent back. `skip(key)` keeps
+ * a key as it is here (a change made here that is the newer one). `reset`
+ * lists keys reset on the server (Clear All Settings): they go back to
+ * their defaults here.
+ */
+export function applyServerSettings(values, { skip = () => false, reset = [] } = {}) {
+  _suppressSync = true;
+  try {
+    // CRITICAL: skip DEVICE_PREFS keys. These are local-only (form-factor
+    // or hardware specific) and should never be overwritten by server
+    // values. Stale rows can exist from before the device-pref filter
+    // was added on the write path; without this filter every settings
+    // poll would overwrite a tablet's `sidebarPersistent: true` with a
+    // phone's `false` and the persistent-sidebar toggle would silently
+    // turn off mid-session.
+    for (const [key, value] of Object.entries(values || {})) {
+      if (DEVICE_PREFS.has(key) || skip(key)) continue;
+      DB.setSetting(key, value, true);
+    }
+    for (const key of reset) {
+      if (DEVICE_PREFS.has(key) || skip(key)) continue;
+      DB.removeSetting(key);
+      window.dispatchEvent(new CustomEvent('wl:setting', { detail: { key } }));
+    }
+  } finally { _suppressSync = false; }
+}
+
 export async function loadServerSettings() {
   if (!_shouldSyncToServer()) return;
   try {
@@ -249,24 +287,11 @@ export async function loadServerSettings() {
     // this account's (before, its rows can be the previous account's).
     const forUser = localStorage.getItem('wl:userId');
     const unsent = isNative ? await _unsentSettingKeys(forUser) : new Set();
-    _suppressSync = true;
-    // CRITICAL: skip DEVICE_PREFS keys. These are local-only (form-factor
-    // or hardware specific) and should never be overwritten by server
-    // values. Stale rows can exist from before the device-pref filter
-    // was added on the write path — without this filter every settings
-    // poll would overwrite a tablet's `sidebarPersistent: true` with a
-    // phone's `false` and the persistent-sidebar toggle would silently
-    // turn off mid-session.
-    for (const [key, value] of Object.entries(serverSettings)) {
-      if (DEVICE_PREFS.has(key)) continue;
-      if (unsent.has(key)) continue; // changed here, not sent yet: the newer value
-      DB.setSetting(key, value, true);
-    }
+    applyServerSettings(serverSettings, { skip: key => unsent.has(key) });
     // Into the phone's copy only once it's this account's, and never over
     // a change waiting to go up. In the background, so signing in never
     // waits on the account check.
     if (isNative) _mirrorServerSettings(serverSettings).catch(() => {});
-    _suppressSync = false;
 
     try {
       if (typeof window !== 'undefined') {
@@ -276,7 +301,7 @@ export async function loadServerSettings() {
         applyAppearance(appearanceVal);
       }
     } catch {}
-  } catch { _suppressSync = false; }
+  } catch { /* offline: the settings this device has stay */ }
 }
 
 // Global wl:setting listener — catches direct DB.setSetting() calls and
@@ -311,18 +336,23 @@ export function reloadSettingStores({ force = false } = {}) {
     _recentlyChanged.clear();
   }
   for (const { key, defaultValue, store } of _settingStores) {
-    const next = DB.getSetting(key, defaultValue);
+    const next = DB.getSetting(key, _resolve(defaultValue));
     if (JSON.stringify(get(store)) !== JSON.stringify(next)) store.set(next);
   }
 }
 
+// A store's default may be a function, worked out each time it's needed:
+// the regional ones follow the server's defaults and this device's locale
+// (regionalStore, below).
+const _resolve = d => (typeof d === 'function' ? d() : d);
+
 function createSettingStore(key, defaultValue) {
-  const store = writable(DB.getSetting(key, defaultValue));
+  const store = writable(DB.getSetting(key, _resolve(defaultValue)));
   _settingStores.push({ key, defaultValue, store });
 
   window.addEventListener('wl:setting', (e) => {
     if (e.detail && e.detail.key === key) {
-      const next = DB.getSetting(key, defaultValue);
+      const next = DB.getSetting(key, _resolve(defaultValue));
       const prev = get(store);
       if (JSON.stringify(prev) !== JSON.stringify(next)) store.set(next);
     }
@@ -331,7 +361,7 @@ function createSettingStore(key, defaultValue) {
   return {
     subscribe: store.subscribe,
     set(value) {
-      const current = DB.getSetting(key, defaultValue);
+      const current = DB.getSetting(key, _resolve(defaultValue));
       if (JSON.stringify(current) === JSON.stringify(value)) {
         store.set(value);
         return;
@@ -344,11 +374,58 @@ function createSettingStore(key, defaultValue) {
       scheduleSave(key, value);
     },
     update(fn) {
-      const current = DB.getSetting(key, defaultValue);
+      const current = DB.getSetting(key, _resolve(defaultValue));
       this.set(fn(current));
     },
     get() { return get(store); }
   };
+}
+
+// ── Regional defaults (from nutritrace#326) ──────────────────────────────
+// Language, date and time start, for someone who never chose, from the
+// server's defaults (Settings > Users), else this device's locale, else
+// `fallback`. Their own choice always wins, and the default is never saved
+// as theirs.
+
+/** Whose defaults: the server's, as settings are kept per server (the
+ *  Android app can switch servers; lib/setting-key.js). */
+export function instanceDefaultsScope() {
+  return settingScope();
+}
+
+/** What a regional setting nobody chose shows. */
+export function regionalFallback(key, fallback) {
+  return regionalDefault(key, fallback, { scope: instanceDefaultsScope(), allowed: REGIONAL_OPTIONS[key]?.values || null });
+}
+
+function regionalStore(key, fallback) {
+  return createSettingStore(key, () => regionalFallback(key, fallback));
+}
+
+/**
+ * The server's defaults, kept for offline, and every store showing a
+ * default (nobody chose) moved to them at once. Nothing is written into
+ * the account or sent.
+ */
+export function applyInstanceDefaults(values) {
+  if (!rememberInstanceDefaults(values, instanceDefaultsScope())) return false;
+  for (const { key, defaultValue, store } of _settingStores) {
+    if (typeof defaultValue === 'function') store.set(DB.getSetting(key, defaultValue()));
+  }
+  return true;
+}
+
+/** Ask the server for its defaults (signed in or not). Offline, the last
+ *  ones stay. In the Android app's Local mode there's no server: the
+ *  phone's locale alone. */
+export async function loadInstanceDefaults() {
+  if (isNative && !getServerUrl()) return;
+  try {
+    const res = await fetch(apiUrl('/api/app-config/defaults'), { credentials: 'include', signal: AbortSignal.timeout(8000) });
+    if (!res.ok) return;
+    const body = await res.json();
+    applyInstanceDefaults(body?.values || {});
+  } catch { /* offline: the last ones stay */ }
 }
 
 // ── Device prefs (local-only) ──────────────────────────────────────────────
@@ -436,9 +513,10 @@ export const bannerAnimation = createSettingStore('bannerAnimation', 'shimmer');
 export const startPage   = createSettingStore('startPage',   '/');
 // UI language. English is the only one shipped today; translations register
 // themselves in src/i18n/index.js as they arrive.
-export const language    = createSettingStore('language',    'en');
-export const dateFormat  = createSettingStore('dateFormat',  'US');
-export const timeFormat  = createSettingStore('timeFormat',  '12h');
+// The browser or phone's own language until one is chosen (nutritrace#323).
+export const language    = regionalStore('language',    pickInitialLocale);
+export const dateFormat  = regionalStore('dateFormat',  'US');
+export const timeFormat  = regionalStore('timeFormat',  '12h');
 export const timezone    = createSettingStore('timezone',    '');
 
 // AI Assistant ("Trace" persona)
@@ -497,6 +575,8 @@ export const localBackupTime      = createSettingStore('localBackupTime',      '
 export const localBackupRetention = createSettingStore('localBackupRetention', 7);
 export const localBackupLastRun   = createSettingStore('localBackupLastRun',   null);
 export const localBackupLastError = createSettingStore('localBackupLastError', null);
+// When the schedule or its time was last set: its first run comes at that time (#44).
+export const localBackupSetAt     = createSettingStore('localBackupSetAt',     null);
 
 // ── Apply helpers ──────────────────────────────────────────────────────────
 let _lastAppliedAccent = null;
@@ -530,7 +610,22 @@ export function applyAccentColor(value) {
   // instance self-hosters can spot which install a tab belongs to at
   // a glance. Favicon stays the branded logo.
   _applyThemeColor(value);
+  applyBannerText();
   accentColor.set(value);
+}
+
+/**
+ * The color for text and icons on page banners (--banner-text), white or
+ * near-black, from the accent and theme now in use (banner-text.js,
+ * TraceApps/notetrace#39). Again whenever either changes.
+ */
+export function applyBannerText() {
+  const root = document.documentElement;
+  const css = getComputedStyle(root);
+  const read = (name) => css.getPropertyValue(name).trim();
+  const color = bannerTextColor(read('--accent'), read('--accent-2'), read('--glass-surface'), read('--bg'));
+  root.style.setProperty('--banner-text', color);
+  root.style.setProperty('--banner-text-rgb', parseColor(color).slice(0, 3).join(', '));
 }
 
 /** Resolve any accent value (named, hex, or fallback) to a hex string.
@@ -571,5 +666,6 @@ export function applyAppearance(value) {
   const accentHex = _accentToHex(_lastAppliedAccent);
   const meta = document.getElementById('theme-color-meta');
   if (meta) meta.content = accentHex || (dark ? '#0A0B0F' : '#F5F7FA');
+  applyBannerText();
   appearance.set(value);
 }

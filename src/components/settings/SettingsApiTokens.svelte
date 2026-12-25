@@ -2,10 +2,11 @@
   /**
    * SettingsApiTokens.svelte
    *
-   * Admin-only Settings section for personal access token management.
-   * Currently the sole consumer is the MCP endpoint (/api/mcp). Lists
-   * existing tokens, lets the admin create new ones (with name + scope
-   * checkboxes + optional expiry), and revoke them.
+   * Settings section for the signed-in user's own personal access
+   * tokens, used by the MCP endpoint (/api/mcp) and the public API
+   * (/api/v1). Lists existing tokens, creates new ones (with name +
+   * scope checkboxes + optional expiry), and revokes them. The server
+   * offers admins every scope and everyone else only notes:create.
    *
    * The raw token value is shown EXACTLY ONCE on creation — the user
    * is responsible for copying it before dismissing the banner. After
@@ -20,6 +21,7 @@
   import { showSuccess, showError } from '../../stores/toast.js';
   import { confirmDialog } from '../../stores/confirmDialog.js';
   import Spinner from '../ui/Spinner.svelte';
+  import FreshCheck from '../two-step/FreshCheck.svelte';
 
   export async function loadData() { return load(); }
 
@@ -33,8 +35,18 @@
   // Create-form state
   let showCreateForm = false;
   let newName = '';
-  let newScopes = new Set(['mcp:read']);
-  let newExpiresDays = '';   // '' = never
+  let newScopes = new Set();
+  // Days until it stops working, or 'never'. 90 days unless chosen otherwise.
+  const EXPIRY_CHOICES = [
+    ['30', 'settings_api_tokens_ct.form.expiry_30'],
+    ['90', 'settings_api_tokens_ct.form.expiry_90'],
+    ['365', 'settings_api_tokens_ct.form.expiry_365'],
+    ['never', 'settings_api_tokens_ct.form.expiry_never'],
+  ];
+  let newExpiry = '90';
+  // Creating one takes a fresh check (nutritrace#222): the password, and the
+  // code when two-step sign-in is on (components/two-step/FreshCheck.svelte).
+  let freshOpen = false;
 
   // The just-created raw token, shown to the user once
   let justCreatedRaw = '';
@@ -64,6 +76,7 @@
       knownScopes = data.known_scopes || [];
       scopeDescriptions = data.scope_descriptions || {};
       mcpState = data.mcp_state || { enabled: false, write: false, destroy: false };
+      if (!showCreateForm) newScopes = _defaultScopes();
     } catch (e) {
       showError(e.message);
     } finally {
@@ -73,50 +86,57 @@
 
   onMount(load);
 
+  // MCP read for admins; a non-admin's only choice is notes:create.
+  function _defaultScopes() {
+    return new Set(knownScopes.includes('mcp:read') ? ['mcp:read'] : knownScopes.slice(0, 1));
+  }
+  $: offersMcp = knownScopes.some(s => s.startsWith('mcp:'));
+
   function toggleScope(s) {
     if (newScopes.has(s)) newScopes.delete(s);
     else newScopes.add(s);
     newScopes = newScopes; // trigger reactivity
   }
 
-  async function createNewToken() {
+  function createNewToken() {
     if (creating) return;
     if (!newName.trim()) { showError($_('settings_api_tokens_ct.toast.name_required')); return; }
     if (newScopes.size === 0) { showError($_('settings_api_tokens_ct.toast.scope_required')); return; }
+    freshOpen = true;
+  }
 
+  // Sent with the fresh check: null when the token was made, else the error
+  // for the dialog to show.
+  async function sendCreate({ password, code }) {
     creating = true;
     try {
-      let expiresAt = null;
-      const days = Number(newExpiresDays);
-      if (Number.isFinite(days) && days > 0) {
-        expiresAt = new Date(Date.now() + days * 24 * 3600 * 1000).toISOString().slice(0, 19).replace('T', ' ');
-      }
-
       const r = await fetch(apiUrl('/api/admin/api-tokens'), {
         method: 'POST', credentials: 'include',
         headers: _csrfHeaders(),
         body: JSON.stringify({
           name: newName.trim(),
           scopes: Array.from(newScopes),
-          expires_at: expiresAt,
+          expires_in_days: newExpiry === 'never' ? null : Number(newExpiry),
+          password,
+          code,
         }),
       });
-      const data = await r.json();
-      if (!r.ok) { showError(data.error || $_('settings_api_tokens_ct.toast.create_failed')); return; }
+      const data = await r.json().catch(() => ({}));
+      if (!r.ok) return data.error || $_('settings_api_tokens_ct.toast.create_failed');
 
       justCreatedRaw = data.raw;
       justCreatedName = data.token.name;
       showCreateForm = false;
       newName = '';
-      newScopes = new Set(['mcp:read']);
-      newExpiresDays = '';
+      newScopes = _defaultScopes();
+      newExpiry = '90';
       await load();
-    } catch (e) {
-      showError(e.message);
+      return null;
     } finally {
       creating = false;
     }
   }
+
 
   async function revokeOne(t) {
     if (!await confirmDialog({
@@ -154,6 +174,13 @@
     justCreatedName = '';
   }
 
+  // When a token stops working: a day to come, so the date itself (the
+  // relative words above only count back).
+  function _fmtDate(iso) {
+    const d = new Date(iso.includes('T') ? iso : iso.replace(' ', 'T') + 'Z');
+    return isNaN(d) ? iso : d.toLocaleDateString();
+  }
+
   function _fmtRelative(iso) {
     if (!iso) return $_('settings_api_tokens_ct.row.never');
     const d = new Date(iso.includes('T') ? iso : iso.replace(' ', 'T') + 'Z');
@@ -169,10 +196,16 @@
 </script>
 
 <div class="section-body">
+  {#if offersMcp}
   <p class="sub-label" style="padding:0 0 6px">
     {$_('settings_api_tokens_ct.intro_before')} <em>{$_('settings_api_tokens_ct.intro_dev')}</em>){$_('settings_api_tokens_ct.intro_middle')}
     <code>/api/mcp</code>. {$_('settings_api_tokens_ct.intro_see')}
     <a href="https://traceapps.github.io/docs/notetrace/mcp/" target="_blank" rel="noopener">docs/notetrace/mcp.md</a>.
+  </p>
+  {/if}
+  <p class="sub-label" style="padding:0 0 6px">
+    {$_('settings_api_tokens_ct.intro_api')}
+    <a href="https://traceapps.github.io/docs/notetrace/public-api/" target="_blank" rel="noopener">docs/notetrace/public-api.md</a>.
   </p>
 
   {#if justCreatedRaw}
@@ -214,7 +247,7 @@
             <span class="token-meta text-3 text-sm">
               {$_('settings_api_tokens_ct.row.scopes_label')} {t.scopes.join(', ') || $_('settings_api_tokens_ct.row.scopes_none')}
               · {$_('settings_api_tokens_ct.row.last_used', { values: { when: _fmtRelative(t.last_used_at) } })}
-              {#if t.expires_at} · {$_('settings_api_tokens_ct.row.expires', { values: { when: _fmtRelative(t.expires_at) } })}{/if}
+              {#if t.expires_at} · {$_('settings_api_tokens_ct.row.expires', { values: { when: _fmtDate(t.expires_at) } })}{/if}
             </span>
           </div>
           <button class="btn-icon" title={$_('settings_api_tokens_ct.row.revoke_title')} on:click={() => revokeOne(t)}>
@@ -261,8 +294,12 @@
             </div>
           </div>
           <div class="form-group">
-            <label class="form-label" for="settings-api-tokens-field-2">{$_('settings_api_tokens_ct.form.expires_label')}</label>
-            <input id="settings-api-tokens-field-2" class="input" type="number" min="1" placeholder={$_('settings_api_tokens_ct.form.expires_ph')} bind:value={newExpiresDays} />
+            <label class="form-label" for="api-token-expiry">{$_('settings_api_tokens_ct.form.expiry')}</label>
+            <select id="api-token-expiry" class="input" bind:value={newExpiry}>
+              {#each EXPIRY_CHOICES as [value, label] (value)}
+                <option {value}>{$_(label)}</option>
+              {/each}
+            </select>
           </div>
           <div style="display:flex;gap:8px;margin-top:8px">
             <button class="btn btn-ghost" style="flex:1" on:click={() => { showCreateForm = false; newName = ''; }}>{$_('settings_api_tokens_ct.form.cancel')}</button>
@@ -275,6 +312,13 @@
     </div>
   </div>
 </div>
+
+<FreshCheck bind:open={freshOpen}
+  title={$_('settings_api_tokens_ct.form.check_title')}
+  message={$_('settings_api_tokens_ct.form.check_message')}
+  messageSso={$_('settings_api_tokens_ct.form.check_message_sso')}
+  confirmText={$_('settings_api_tokens_ct.form.create')}
+  run={sendCreate} />
 
 <style>
   .just-created {

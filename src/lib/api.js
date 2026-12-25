@@ -8,6 +8,8 @@
  */
 
 import { isNative, getServerUrl, getAuthToken, resolveAssetUrl, apiUrl } from './platform.js';
+import { serverMediaSource } from './server-media.js';
+import { fetchWithDeadline } from './request-deadline.js';
 
 // Build the auth-related headers a mutating request needs. Callers
 // that bypass NoteApi._fetch (multipart FormData uploads via a raw
@@ -41,17 +43,22 @@ const _NoteApiHttp = {
       if (csrf) headers['X-CSRF-Token'] = csrf;
     }
 
-    const res = await fetch(apiUrl(path), {
+    // On the web, a request with an offline answer stops waiting for a server
+    // that doesn't answer, and the answer takes over (request-deadline.js).
+    const res = await fetchWithDeadline((u, i) => fetch(u, i), apiUrl(path), {
       method,
       headers,
       credentials: 'include',
       cache: 'no-store',
       body: isUpload ? body : body != null ? JSON.stringify(body) : undefined,
-    });
+    }, !isNative && !isUpload ? offlineDeadlineMs(method, path) : null);
     if (!res.ok) {
       const e = await res.json().catch(() => ({}));
       const err = new Error(e.error || `API error ${res.status}`);
       err.status = res.status;
+      // Signed out on this device (a password change elsewhere, Sign Out
+      // Everywhere, nutritrace#222): to the sign-in page, saying why.
+      if (res.status === 401 && e.session_ended) import('./fresh-session.js').then((m) => m.endSessionHere()).catch(() => {});
       // The server's own "no account yet" answer: it is there, not down.
       if (e.setup_required) err.setupRequired = true;
       throw err;
@@ -157,7 +164,7 @@ const _NoteApiHttp = {
   },
   _imgToApi(obj) {
     const { imgUrl, img_url, ...rest } = obj;
-    return { ...rest, img_url: imgUrl || img_url || null };
+    return { ...rest, img_url: serverMediaSource(imgUrl || img_url) || null };
   },
 
   // Notes
@@ -261,7 +268,7 @@ const _NoteApiHttp = {
 
 import { NoteApiNative } from './api-native.js';
 import { NoteApiCached } from './api-cached.js';
-import { createOfflineApi } from './offline-api.js';
+import { createOfflineApi, offlineDeadlineMs } from './offline-api.js';
 
 // The web app: the server, with note edits kept and sent later when it can't be reached.
 const _NoteApiWeb = isNative ? null : createOfflineApi(_NoteApiHttp);
@@ -284,6 +291,10 @@ const SERVER_ONLY_METHODS = new Set([
   // CRUD, etc.). NoteApiNative stubs these to throw in pure local mode;
   // in server-connected mode they must actually reach the server.
   'get', 'post', 'put', 'patch', 'del',
+  // Your profile is not one of the synced tables. Without it here, Android
+  // with a server had no way to save it at all, and every save failed
+  // before any request was made (TraceApps/nutritrace#269).
+  'updateProfile',
 ]);
 
 // Smart uploadImage for native connected mode. Tries the server first so

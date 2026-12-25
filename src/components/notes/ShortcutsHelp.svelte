@@ -16,6 +16,7 @@
       [['c'], $_('shortcuts.new_note')],
       [['l'], $_('shortcuts.new_list')],
       [['v'], $_('shortcuts.new_voice')],
+      [[mod, 'V'], $_('shortcuts.new_from_image')],
       [['/'], $_('shortcuts.search')],
       [[mod, 'K'], $_('shortcuts.search_anywhere')],
       [['j'], $_('shortcuts.next')],

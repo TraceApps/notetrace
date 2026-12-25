@@ -30,7 +30,9 @@ test('signing out sends what waits, then stops every run and resets what the app
 
 test('Connect claims the copy for the account, Disconnect and local setup make it the phone\'s own', () => {
   assert.match(read('../src/components/settings/SettingsServerConnection.svelte'), /claimForServer\(_pendingServerUrl, _pendingUser\.id/);
-  assert.match(read('../src/components/settings/SettingsServerConnection.svelte'), /setLocalOwner\(\)/);
+  // Disconnect, and the sign-in page's "Use a different server" (#48), leave through leaveServer().
+  assert.match(read('../src/components/settings/SettingsServerConnection.svelte'), /await leaveServer\(\);/);
+  assert.match(read('../src/lib/server-signin.js'), /export async function leaveServer\(\) \{[^]*?setLocalOwner\(\)/);
   assert.match(read('../src/routes/NativeSetup.svelte'), /setLocalOwner\(\)/);
 });
 

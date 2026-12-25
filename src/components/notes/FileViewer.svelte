@@ -6,6 +6,7 @@
    * the Android app). Arrow keys and the side buttons step through the note's
    * files.
    */
+  import { darkBars } from '../../lib/bar-theme.js';
   import { onMount, onDestroy, createEventDispatcher, tick } from 'svelte';
   import { fade } from 'svelte/transition';
   import { _ } from 'svelte-i18n';
@@ -130,7 +131,7 @@
   onDestroy(() => { window.removeEventListener('keydown', onKey, true); releaseBack(); cleanup(); });
 </script>
 
-<div use:portal class="fv" role="dialog" aria-modal="true" tabindex="-1" use:dialogFocus aria-label={current ? displayName(current) : $_('files.title')} transition:fade={{ duration: 150 }}>
+<div use:portal class="fv" use:darkBars role="dialog" aria-modal="true" tabindex="-1" use:dialogFocus aria-label={current ? displayName(current) : $_('files.title')} transition:fade={{ duration: 150 }}>
   {#if current}
     <header class="fv-bar">
       <span class="fv-icon material-symbols-rounded" aria-hidden="true">{fileIcon(current)}</span>

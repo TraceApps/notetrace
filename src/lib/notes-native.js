@@ -13,6 +13,7 @@ import { stripAccents } from './search-text.js';
 import { cleanTaskRepeat, nextDueDate } from '../../server/lib/task-rules.js';
 import { drawingText, parseDrawing } from '../../server/lib/drawing-meta.js';
 import { todayStr } from './due-dates.js';
+import { instantMs, laterThan } from './field-sync.js';
 
 export const NOTE_COLORS = ['ember', 'clay', 'amber', 'sand', 'lime', 'moss', 'sage', 'mint', 'sky', 'tide', 'indigo', 'plum', 'orchid', 'rose', 'bark', 'slate'];
 const REPEATS = ['daily', 'weekly', 'monthly', 'yearly'];
@@ -95,6 +96,7 @@ async function _hydrate(rows) {
     kind: r.kind,
     color: r.color,
     pinned: !!r.pinned,
+    read_only: !!r.read_only,
     in_tasks: !!r.in_tasks,
     archived: !!r.archived,
     trashed_at: r.trashed_at,
@@ -110,6 +112,41 @@ async function _hydrate(rows) {
     share_owner: r.share_owner || null,
     share_count: Number(r.share_count) || 0,
   }));
+}
+
+/**
+ * A change sent with when it was made (edited_at, ISO 8601 with its zone;
+ * client_now, the sender's clock as it sent it): one the watch queued with
+ * no connection, answered here in Local mode (watch-relay.js). An item
+ * changed here after it was made keeps that change, as on a server
+ * (routes/notes.js _madeBefore); this phone keeps no per-field times, so the
+ * item's last change stands for its fields. Returns the patch to apply and,
+ * when it goes in, the time it was made (`at`, stored as its change time,
+ * as a server stamps it), so a second tap made after it isn't taken as older.
+ * A change that doesn't say was made now.
+ */
+function _unlessChangedSince(row, patch) {
+  const { edited_at: made, client_now: theirClock, ...rest } = patch || {};
+  if (typeof made !== 'string' || !/(Z|[+-]\d\d:?\d\d)$/i.test(made.trim())) return { patch: rest, at: null };
+  const sent = instantMs(made), theirs = instantMs(theirClock), now = Date.now();
+  // Without the sender's clock, or with one no real clock is, it counts as made now.
+  if (!Number.isFinite(sent) || !Number.isFinite(theirs) || Math.abs(now - theirs) >= 366 * 86400000) return { patch: rest, at: null };
+  const at = Math.min(sent + (now - theirs), now);
+  return laterThan(row?.updated_at, at) ? { patch: {}, at: null } : { patch: rest, at };
+}
+
+/**
+ * A reminder done on the watch (reminder_seen: the time it showed for it):
+ * moved here since, the move stands and the reminder stays. Judged by the
+ * reminder itself, not by when the note last changed: ticking its items
+ * changes the note too.
+ */
+function _unlessReminderMoved(row, patch) {
+  const { reminder_seen: seen, edited_at: _e, client_now: _c, ...rest } = patch || {};
+  if (typeof seen !== 'string' || !seen || !('reminder_at' in rest)) return rest;
+  const was = instantMs(row?.reminder_at), shown = instantMs(seen);
+  if (Number.isFinite(was) && Number.isFinite(shown) && was !== shown) delete rest.reminder_at;
+  return rest;
 }
 
 async function _row(id) {
@@ -322,9 +359,10 @@ export const NotesNative = {
       args.push(Number(label));
     }
     const search = _searchClause(q);
-    const order = view === 'notes' ? 'n.pinned DESC, n.updated_at DESC'
-      : view === 'reminders' ? 'n.reminder_at ASC'
-      : 'n.updated_at DESC';
+    // Ties go by id, so the same list always comes in the same order (server/lib/notes.js).
+    const order = view === 'notes' ? 'n.pinned DESC, n.updated_at DESC, n.id DESC'
+      : view === 'reminders' ? 'n.reminder_at ASC, n.id DESC'
+      : 'n.updated_at DESC, n.id DESC';
     const _list = (s) => _q(
       `SELECT n.* FROM notes n WHERE ${where.join(' AND ')}${s.sql} ORDER BY ${order}`,
       [...args, ...s.args]);
@@ -345,11 +383,11 @@ export const NotesNative = {
     const ts = _now();
     const kind = data.kind === 'checklist' ? 'checklist' : 'text';
     const id = await _insert(
-      `INSERT INTO notes (user_id, title, body_md, kind, color, pinned, archived, in_tasks,
+      `INSERT INTO notes (user_id, title, body_md, kind, color, pinned, archived, in_tasks, read_only,
                           reminder_at, reminder_rrule, reminder_tz, created_at, updated_at, sync_status)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')`,
       [LOCAL_USER_ID, String(data.title ?? ''), kind === 'text' ? String(data.body_md ?? '') : '', kind,
-       NOTE_COLORS.includes(data.color) ? data.color : null, data.pinned ? 1 : 0, data.archived ? 1 : 0, data.in_tasks ? 1 : 0,
+       NOTE_COLORS.includes(data.color) ? data.color : null, data.pinned ? 1 : 0, data.archived ? 1 : 0, data.in_tasks ? 1 : 0, data.read_only ? 1 : 0,
        _reminderAt(data.reminder_at), REPEATS.includes(data.reminder_rrule) ? data.reminder_rrule : null,
        data.reminder_at ? (data.reminder_tz || null) : null, ts, ts]);
     if (kind === 'checklist' && Array.isArray(data.items)) {
@@ -366,6 +404,14 @@ export const NotesNative = {
     id = Number(id);
     const row = await _row(id);
     if (!row) throw new Error('Note not found');
+    patch = _unlessReminderMoved(row, patch);
+    // Links only (closing the editor): [[links]] follow the rename from the
+    // title it opened with to the note's title as it is now, which a pull
+    // may have changed since the editor's last save. No title is written.
+    if (patch.links_only === true && patch.rename_links_from != null) {
+      await _renameLinks(id, patch.rename_links_from, row.title, _now());
+      return _note(id);
+    }
     const changing = ('title' in patch && String(patch.title) !== row.title)
       || ('body_md' in patch && String(patch.body_md) !== row.body_md);
     if (changing) await _snapshot(row, patch.snapshot === 'restore' ? 'restore' : 'edit');
@@ -376,6 +422,7 @@ export const NotesNative = {
     if ('color' in patch)   { sets.push('color = ?');   args.push(NOTE_COLORS.includes(patch.color) ? patch.color : null); }
     if ('pinned' in patch)  { sets.push('pinned = ?');  args.push(patch.pinned ? 1 : 0); }
     if ('in_tasks' in patch) { sets.push('in_tasks = ?'); args.push(patch.in_tasks ? 1 : 0); }
+    if ('read_only' in patch) { sets.push('read_only = ?'); args.push(patch.read_only ? 1 : 0); }
     if ('archived' in patch) {
       sets.push('archived = ?'); args.push(patch.archived ? 1 : 0);
       if (patch.archived) sets.push('pinned = 0');
@@ -394,7 +441,17 @@ export const NotesNative = {
     if (sets.length) {
       await _run(`UPDATE notes SET ${sets.join(', ')}, updated_at = ?, sync_status = 'pending' WHERE id = ?`, [...args, ts, id]);
     }
-    if (Array.isArray(patch.labels)) await _setLabels(id, patch.labels, ts);
+    if (Array.isArray(patch.labels)) {
+      // With labels_from (the set the change was made on): only what it
+      // added or took off, so a label a pull brought since stays.
+      let wanted = patch.labels;
+      if (Array.isArray(patch.labels_from)) {
+        const to = new Set(patch.labels.map(Number)), from = new Set(patch.labels_from.map(Number));
+        const current = (await _q(`SELECT label_id FROM note_labels WHERE note_id = ? AND deleted_at IS NULL`, [id])).map(r => Number(r.label_id));
+        wanted = [...new Set([...current.filter(l => !(from.has(l) && !to.has(l))), ...[...to].filter(l => !from.has(l))])];
+      }
+      await _setLabels(id, wanted, ts);
+    }
     if ('title' in patch && patch.rename_links !== false) await _renameLinks(id, patch.rename_links_from ?? row.title, String(patch.title ?? ''), ts);
     return _note(id);
   },
@@ -505,7 +562,10 @@ export const NotesNative = {
     noteId = Number(noteId);
     const item = (await _q(`SELECT * FROM checklist_items WHERE uuid = ? AND note_id = ? AND deleted_at IS NULL`, [uuid, noteId]))[0];
     if (!item) throw new Error('Item not found');
-    const ts = _now();
+    const made = _unlessChangedSince(item, patch);
+    patch = made.patch;
+    if (!Object.keys(patch).length) return _note(noteId);
+    const ts = made.at != null ? new Date(made.at).toISOString().replace('T', ' ').slice(0, 19) : _now();
     let checked = 'checked' in patch ? !!patch.checked : !!item.checked;
     let dueDate = 'due_date' in patch ? patch.due_date : item.due_date;
     const repeat = 'due_repeat' in patch ? patch.due_repeat : item.due_repeat;
@@ -523,7 +583,8 @@ export const NotesNative = {
       due_repeat: repeat,
       checked_at: checked ? (item.checked ? item.checked_at : undefined) : null,
     }, ts);
-    await _touch(noteId, ts);
+    // The note changed now, whenever the tick was made: its time never goes back.
+    await _touch(noteId, _now());
     return _note(noteId);
   },
 
@@ -643,11 +704,11 @@ export const NotesNative = {
       if (dup) { result.skipped++; continue; }
       const reminderAt = _reminderAt(raw.reminder_at);
       const id = await _insert(
-        `INSERT INTO notes (user_id, title, body_md, kind, color, pinned, archived, in_tasks, trashed_at,
+        `INSERT INTO notes (user_id, title, body_md, kind, color, pinned, archived, in_tasks, read_only, trashed_at,
                             reminder_at, reminder_rrule, reminder_tz, created_at, updated_at, sync_status)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')`,
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')`,
         [LOCAL_USER_ID, title, body, kind, NOTE_COLORS.includes(raw.color) ? raw.color : null,
-         raw.pinned && !raw.archived && !raw.trashed ? 1 : 0, raw.archived ? 1 : 0, kind === 'checklist' && raw.in_tasks ? 1 : 0, raw.trashed ? ts : null,
+         raw.pinned && !raw.archived && !raw.trashed ? 1 : 0, raw.archived ? 1 : 0, kind === 'checklist' && raw.in_tasks ? 1 : 0, raw.read_only ? 1 : 0, raw.trashed ? ts : null,
          reminderAt, reminderAt && REPEATS.includes(raw.reminder_rrule) ? raw.reminder_rrule : null,
          reminderAt ? (raw.reminder_tz || null) : null, created, updated]);
       for (let i = 0; i < items.length; i++) {

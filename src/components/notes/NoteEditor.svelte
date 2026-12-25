@@ -18,6 +18,7 @@
   import { _ } from 'svelte-i18n';
   import { portal } from '../../lib/portal.js';
   import { dialogFocus } from '../../lib/dialog-focus.js';
+  import { backdropClick } from '../../lib/backdrop-click.js';
   import { NoteApi } from '../../lib/api.js';
   import { labelsById, signalNotesChanged, signalCountsChanged, refreshLabels } from '../../stores/notes.js';
   import { noteColorStyle, colorDot } from '../../lib/note-colors.js';
@@ -58,13 +59,19 @@
   import AttachmentGrid from './AttachmentGrid.svelte';
   import ImageViewer from './ImageViewer.svelte';
   import { uploadNoteImages, isImageFile } from '../../lib/note-images.js';
+  import { pasteIsForPage } from '../../lib/paste-target.js';
   import { isAudioFile, prepareAudioFile } from '../../lib/voice-files.js';
   import { pendingVoice, queueVoiceNote, flushPendingVoice, discardPendingVoice, hasPendingFor } from '../../lib/pending-voice.js';
   import { sharingAvailable } from '../../lib/note-sharing.js';
   import { onBack } from '../../lib/back-stack.js';
+  import { editorCloser } from '../../lib/editor-close.js';
+  import { currentUser } from '../../stores/auth.js';
+  import { get } from 'svelte/store';
 
   /** Existing note, or null to create one. */
   export let note = null;
+  /** The title the note had when it was first opened, when it moved here from another editor (its links follow a rename from it). */
+  export let openedAs = null;
   /** Kind for a new note. */
   export let initialKind = 'text';
   /** Labels to apply to a new note (e.g. when created from a label view). */
@@ -77,12 +84,23 @@
 
   let noteId = note?.id ?? null;
   let title = note?.title ?? prefill?.title ?? '';
-  const openedTitle = note?.title ?? '';
+  const openedTitle = openedAs ?? note?.title ?? '';
+  // Who opened it: an editor that goes away after a sign-out saves nothing.
+  const openedBy = get(currentUser)?.id ?? null;
   let body = note?.body_md ?? prefill?.body_md ?? '';
+  // The title and text as the server last had them from this editor: a save
+  // sends only what changed since, so a title or text changed on another
+  // device meanwhile isn't put back by a save of the other one.
+  let sentTitle = note?.title ?? '';
+  let sentBody = note?.body_md ?? '';
   let kind = note?.kind ?? prefill?.kind ?? initialKind;
   let color = note?.color ?? prefill?.color ?? null;
   let pinned = !!note?.pinned;
   let inTasks = !!note?.in_tasks;
+  // Read Only (TraceApps/notetrace#30): the note opens for reading. Edit lifts
+  // it for this visit only; closing the note guards it again.
+  let readOnlyNote = !!note?.read_only;
+  let editingAnyway = false;
   let archived = !!note?.archived;
   let trashed = !!note?.trashed_at;
   let noteLabels = note?.labels ? [...note.labels] : [...initialLabels];
@@ -103,6 +121,22 @@
   let shareCount = note?.share_count ?? 0;
   let editorKey = 0;
   let touched = false;
+  // A share from the web (the installed app's share target, or any link to
+  // it): a draft until the person keeps it or changes it, so no other site
+  // can save a note or upload a file. Its files wait here until then.
+  let linkDraft = !note && !!prefill?.fromLink;
+  let draftFiles = linkDraft ? [...(prefill?.images || [])] : [];
+  let draftSaid = '';   // the draft bar, said by a live region that was there first
+  function keepDraft(moveFocus = true) {
+    if (!linkDraft) return;
+    linkDraft = false;
+    const files = draftFiles;
+    draftFiles = [];
+    scheduleText();
+    if (files.length) addFiles(files);
+    if (moveFocus) tick().then(() => titleEl?.focus());
+  }
+  $: if (touched && linkDraft) keepDraft(false);
 
   let checklistRef;
   let bodyRef;
@@ -112,6 +146,9 @@
   let saving = false;
   let showHistory = false;
   let colorOpen = false, labelsOpen = false, reminderOpen = false, shareOpen = false, traceOpen = false, recordOpen = false, cookOpen = false;
+  // Ask Trace while it works or has an answer waiting: a click outside doesn't close it (#35).
+  let traceActions, traceHolding = false;
+  $: if (!traceOpen) traceHolding = false;
   let colorAnchor = null, labelsAnchor = null, reminderAnchor = null, shareAnchor = null, traceAnchor = null, recordAnchor = null, cookAnchor = null;
   let narrow = typeof window !== 'undefined' && window.innerWidth < 600;
 
@@ -119,7 +156,12 @@
   // Shared notes: 'view' members can't change content; reminders and
   // trash belong to the owner.
   $: isOwner = shareRole === 'owner';
-  $: contentLocked = readOnly || shareRole === 'view';
+  // Nothing here can change: in the trash, or shared as view only.
+  $: baseLocked = readOnly || shareRole === 'view';
+  // Read Only guards the content (title, text, items, attachments), not
+  // ticking items or the note's color, labels, pin and reminder.
+  $: guarded = readOnlyNote && !editingAnyway && !baseLocked;
+  $: contentLocked = baseLocked || guarded;
   $: shared = shareRole !== 'owner' || shareCount > 0;
   $: chips = noteLabels.map(id => $labelsById.get(id)).filter(Boolean);
   // The reading pane's breadcrumb: the note's first label as a path (Home › Garage).
@@ -140,6 +182,7 @@
     updatedAt = n.updated_at;
     pinned = !!n.pinned;
     inTasks = !!n.in_tasks;
+    readOnlyNote = !!n.read_only;
     archived = !!n.archived;
     trashed = !!n.trashed_at;
     color = n.color;
@@ -156,14 +199,16 @@
   /** Create the note on first content. Resolves to its id. */
   async function ensureNote() {
     if (noteId) return noteId;
+    const madeTitle = title, madeBody = kind === 'text' ? body : '';
     const created = await NoteApi.createNote({
-      title, body_md: kind === 'text' ? body : '', kind, color, pinned, in_tasks: kind === 'checklist' && inTasks,
+      title: madeTitle, body_md: madeBody, kind, color, pinned, in_tasks: kind === 'checklist' && inTasks,
       reminder_at: reminderAt, reminder_rrule: reminderRepeat, reminder_tz: reminderTz,
       labels: noteLabels,
       attachments,
       items: kind === 'checklist' ? items.map((i, idx) => ({ uuid: i.uuid, text: i.text, checked: i.checked, position: i.position ?? idx + 1 })) : [],
     });
     apply(created);
+    sentTitle = madeTitle; sentBody = madeBody;
     return noteId;
   }
 
@@ -182,8 +227,15 @@
         await ensureNote();
         return;
       }
-      // Links follow a rename once, on close, not through every half-typed title.
-      apply(await NoteApi.updateNote(noteId, kind === 'text' ? { title, body_md: body, rename_links: false } : { title, rename_links: false }));
+      // Only what changed since the last save goes (sentTitle). Links follow
+      // a rename once, on close, not through every half-typed title.
+      const p = {};
+      if (title !== sentTitle) p.title = title;
+      if (kind === 'text' && body !== sentBody) p.body_md = body;
+      if (!Object.keys(p).length) return;
+      apply(await NoteApi.updateNote(noteId, { ...p, rename_links: false }));
+      if ('title' in p) sentTitle = p.title;
+      if ('body_md' in p) sentBody = p.body_md;
     });
   }
 
@@ -704,8 +756,20 @@
   function onPaste(e) {
     const files = [...(e.clipboardData?.files || [])];
     if (!files.length || contentLocked) return;
+    // Spreadsheets and word processors copy text with a picture of it. Paste
+    // the text then (into the title too), not the picture; the same rule as
+    // lib/paste-image.js. Other files on the clipboard still attach.
+    if (files.every(isImageFile) && e.clipboardData.getData('text/plain')) return;
     e.preventDefault();
     addFiles(files);
+  }
+  // Opening a note leaves focus on its card, so a paste right away lands on
+  // the page: it belongs to the open note (#49). Not to one already closing,
+  // or a draft from a link that waits for Keep.
+  let panelEl;
+  function onStrayPaste(e) {
+    if (closing || closer.leaving || linkDraft || !pasteIsForPage(e, panelEl)) return;
+    onPaste(e);
   }
   function onDragOver(e) {
     if (contentLocked || ![...(e.dataTransfer?.types || [])].includes('Files')) return;
@@ -734,7 +798,11 @@
     editorKey++;
     await enqueue(async () => {
       if (!noteId) { await ensureNote(); return; }
-      apply(await NoteApi.updateNote(noteId, { title, body_md: body, snapshot: 'restore' }));
+      const p = { body_md: body };
+      if (title !== sentTitle) p.title = title;
+      apply(await NoteApi.updateNote(noteId, { ...p, snapshot: 'restore' }));
+      if ('title' in p) sentTitle = p.title;
+      sentBody = p.body_md;
     });
   }
   async function applyTraceChecklist(lines) {
@@ -758,10 +826,33 @@
 
   // ── Actions ───────────────────────────────────────────────────────
   function togglePin() { pinned = !pinned; patch({ pinned }); }
+
+  // ── Read Only ─────────────────────────────────────────────────────
+  async function toggleReadOnly() {
+    const next = !readOnlyNote;
+    // What's typed is saved before the note turns read only.
+    if (next) await flushAll();
+    readOnlyNote = next;
+    editingAnyway = false;
+    patch({ read_only: next });
+    showInfo($_(next ? 'notes.read_only_on' : 'notes.read_only_off'));
+  }
+  // Edit, for this visit: the note stays Read Only and is guarded again when
+  // it closes. The cursor goes where the next tap puts it, so the keyboard
+  // doesn't jump up with it parked at the end.
+  function editAnyway() {
+    editingAnyway = true;
+  }
+  async function stopEditing() {
+    await flushAll();
+    editingAnyway = false;
+  }
   function toggleInTasks() { inTasks = !inTasks; patch({ in_tasks: inTasks }); }
   $: canShowInTasks = kind === 'checklist' && !readOnly && !$tasksAllChecklists;
   function setColor(c) { color = c; patch({ color: c }); }
-  function setLabels(ids) { noteLabels = ids; patch({ labels: ids }); }
+  // What changed: labels put on or taken off here (labels_from), so a label
+  // changed on another device meanwhile stays.
+  function setLabels(ids) { const from = noteLabels; noteLabels = ids; patch({ labels: ids, labels_from: from }); }
 
   async function setReminder(detail) {
     reminderOpen = false;
@@ -810,6 +901,7 @@
       apply(n);
       kind = n.kind;
       body = n.body_md;
+      sentBody = n.body_md ?? '';
       items = (n.items || []).map(i => ({ ...i }));
     });
     editorKey++;
@@ -827,6 +919,7 @@
       if (!noteId) return;
       if (before.kind === 'text') {
         apply(await NoteApi.updateNote(noteId, { body_md: before.body }));
+        sentBody = before.body;
       } else {
         const n = await NoteApi.getNote(noteId);
         for (const it of n.items || []) await NoteApi.deleteItem(noteId, it.uuid);
@@ -874,6 +967,7 @@
     const n = e.detail;
     apply(n);
     title = n.title; body = n.body_md; kind = n.kind;
+    sentTitle = n.title ?? ''; sentBody = n.body_md ?? '';
     items = (n.items || []).map(i => ({ ...i }));
     editorKey++;
     showHistory = false;
@@ -923,22 +1017,44 @@
     showInfo($_('templates.saved', { values: { name: template.name } }));
   }
 
+  // What closing does, also run when the note goes without being closed
+  // (another note picked in the List layout's pane, the page left): see
+  // lib/editor-close.js.
+  const closer = editorCloser({
+    flush: flushAll,
+    async renameLinks() {
+      const renamedFrom = openedTitle.trim();
+      // Not contentLocked: a title changed with Edit, or just before Read Only went on, still renames its links.
+      if (noteId && !trashed && !baseLocked && renamedFrom && title.trim() && renamedFrom !== title.trim()) {
+        // Links only: a rename made elsewhere since the last save stays, and
+        // the links follow the note's title as it is now. The title goes too,
+        // for a server from before, which renames by it as it always did.
+        try { await NoteApi.updateNote(noteId, { title, rename_links_from: renamedFrom, links_only: true }); } catch { /* links can be fixed by hand */ }
+        return true;
+      }
+      return false;
+    },
+    async dropIfEmpty(skipDiscard, untouchedStays) {
+      // A note that ended up empty is removed instead of lingering as a blank
+      // card. Left without Done, only one changed here.
+      if (!skipDiscard && !(untouchedStays && !touched) && noteId && !trashed && !hasPendingFor(noteId) && isEmptyNote({ title, body_md: body, items, attachments })) {
+        try { await NoteApi.deleteNoteForever(noteId); } catch { /* best effort */ }
+        noteId = null;
+      }
+    },
+    announce(skipDiscard) {
+      if (touched || skipDiscard) signalNotesChanged();
+      refreshLabels();
+    },
+    noteId: () => noteId,
+  });
   let closing = false;
   async function close(skipDiscard = false, navigate = null) {
     if (closing) return;
     closing = true;
-    await flushAll();
-    const renamedFrom = openedTitle.trim();
-    if (noteId && !trashed && !contentLocked && renamedFrom && title.trim() && renamedFrom !== title.trim()) {
-      try { await NoteApi.updateNote(noteId, { title, rename_links_from: renamedFrom }); } catch { /* links can be fixed by hand */ }
-    }
-    // A note that ended up empty is removed instead of lingering as a blank card.
-    if (!skipDiscard && noteId && !trashed && !hasPendingFor(noteId) && isEmptyNote({ title, body_md: body, items, attachments })) {
-      try { await NoteApi.deleteNoteForever(noteId); } catch { /* best effort */ }
-      noteId = null;
-    }
-    if (touched || skipDiscard) signalNotesChanged();
-    refreshLabels();
+    try { await closer.finish(skipDiscard); } catch { /* closes all the same */ }
+    // Another note was picked meanwhile: it opens in this one's place.
+    if (closer.leaving) return;
     dispatch('close', { id: noteId, navigate });
   }
 
@@ -995,6 +1111,8 @@
   export let inline = false;
   /** A quick voice note: start recording as soon as the editor opens. */
   export let autoRecord = false;
+  /** With autoRecord, open the recorder waiting for a tap on Record (a voice note opened from a link). */
+  export let recordOnTap = false;
   /** Open straight into a new drawing (the + menu's Drawing). */
   export let autoDraw = false;
   // A narrow reading pane (a half-open foldable) keeps the main actions and moves the rest into More.
@@ -1005,8 +1123,14 @@
   $: tightBar = inline && barW < 600;
   // The desktop editor's own bar (not the phone bar or the list pane's): what it shows stays out of the More menu.
   $: fullBar = !inline && !compactBar;
-  /** Save anything pending, for switching notes in the side pane. */
+  /** Save anything pending, for moving the note between the pane and full screen. */
   export async function flush() { await flushAll(); }
+  /** Another note takes this one's place in the pane: close it the way Done does, without the close event. Resolves to { id, renamed }. */
+  export function leave() { return closer.leave(); }
+  /** The note moves on to another editor (a foldable folding or unfolding): the title it opened with, for its links. */
+  export function handOff() { closer.handOff(); return openedTitle; }
+  /** Close it the way Done does, without the close event (a move that couldn't take the note along). */
+  export function finish() { return closer.pass(); }
   /** The note's id once it exists (a new note gets one on its first save). */
   export function currentNoteId() { return noteId; }
   const _reduceMotion = typeof window !== 'undefined' && !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
@@ -1074,23 +1198,32 @@
     loadLinks();
     loadCooktraceLink();
     window.addEventListener('keydown', onKey);
+    window.addEventListener('paste', onStrayPaste);
     window.addEventListener('note:voice-uploaded', onVoiceUploaded);
     window.addEventListener('resize', onResize);
     window.visualViewport?.addEventListener('resize', onViewport);
     window.visualViewport?.addEventListener('scroll', onViewport);
     await tick();
     if (!noteId) {
-      if (prefill?.title || prefill?.body_md || prefill?.items?.length) scheduleText(); // shared or template content saves without needing an edit
-      if (prefill?.images?.length) addFiles(prefill.images);
-      else if (kind === 'text' && !voiceFirst) titleEl?.focus();
+      // Shared or template content saves without needing an edit; a web share waits for Keep.
+      if (linkDraft) setTimeout(() => { draftSaid = $_('notes.link_draft'); }, 150);
+      else if (prefill?.title || prefill?.body_md || prefill?.items?.length) scheduleText();
+      if (!linkDraft && prefill?.images?.length) addFiles(prefill.images);
+      // A draft from a link isn't focused, so a stray keypress can't act on it.
+      else if (kind === 'text' && !voiceFirst && !linkDraft) titleEl?.focus();
     }
   });
   onDestroy(() => {
     window.removeEventListener('keydown', onKey);
+    window.removeEventListener('paste', onStrayPaste);
     window.removeEventListener('note:voice-uploaded', onVoiceUploaded);
     window.removeEventListener('resize', onResize);
     window.visualViewport?.removeEventListener('resize', onViewport);
     window.visualViewport?.removeEventListener('scroll', onViewport);
+    // Gone without closing (the page left with the note open): what was
+    // typed still saves and the rest of closing still runs, unless the
+    // account changed meanwhile (signing out takes the page away too).
+    closer.gone((get(currentUser)?.id ?? null) === openedBy);
     clearTimeout(textTimer);
     releaseBack();
   });
@@ -1113,6 +1246,7 @@
   }
   function onLeft() {
     shareOpen = false;
+    closer.handOff();   // no longer this account's note: nothing more to save or close
     signalNotesChanged();
     dispatch('close', { id: null });
   }
@@ -1123,8 +1257,8 @@
 <!-- The host stays in place while the backdrop moves to <body>. Without a fixed
      first node, closing the editor left its other top-level nodes behind. -->
 <div class="editor-host">
-<div use:portal={!inline} class="editor-backdrop" class:inline on:click|self={() => { if (!inline) close(); }} transition:fade|global={{ duration: $disableAnimations || inline ? 0 : 160 }}>
-  <div class="editor-panel" class:inline class:narrow class:compact-bar={compactBar} bind:clientWidth={panelW} class:kb-open={narrow && kb > 0} class:drag-over={dragOver} style="{noteColorStyle(color)} --kb:{narrow ? kb : 0}px"
+<div use:portal={!inline} class="editor-backdrop" class:inline use:backdropClick={() => { if (!inline) close(); }} transition:fade|global={{ duration: $disableAnimations || inline ? 0 : 160 }}>
+  <div bind:this={panelEl} class="editor-panel" class:inline class:narrow class:compact-bar={compactBar} bind:clientWidth={panelW} class:kb-open={narrow && kb > 0} class:drag-over={dragOver} style="{noteColorStyle(color)} --kb:{narrow ? kb : 0}px"
     on:paste={onPaste} on:dragover={onDragOver} on:dragleave={() => dragOver = false} on:drop={onDrop}
     role={inline ? 'region' : 'dialog'} aria-modal={inline ? undefined : 'true'} aria-label={title || $_('notes.untitled')}
     tabindex="-1" use:dialogFocus={{ disabled: inline, autofocus: false }}
@@ -1178,6 +1312,8 @@
                 <span class="material-symbols-rounded">mic</span>
               </button>
             {/if}
+          {/if}
+          {#if !baseLocked && !tightBar}
             <button class="icon-btn" on:click={openColor} title={$_('notes.color')} aria-label={$_('notes.color')}>
               <span class="material-symbols-rounded">palette</span>
             </button>
@@ -1205,6 +1341,7 @@
         <!-- svelte-ignore a11y-autofocus -->
         <input
           class="title-input"
+          dir="auto"
           bind:this={titleEl}
           bind:value={title}
           placeholder={$_('notes.title_placeholder')}
@@ -1222,6 +1359,30 @@
       </div>
 
       <div class="editor-scroll">
+        <div class="sr-only" aria-live="polite">{draftSaid}</div>
+        {#if linkDraft}
+          <div class="ro-bar link-draft">
+            <span class="material-symbols-rounded">link</span>
+            <span class="ro-text">
+              {$_('notes.link_draft')}
+              {#if draftFiles.length}<span class="draft-files">{$_('notes.link_draft_files', { values: { n: draftFiles.length, names: draftFiles.map(f => f.name).join(', ') } })}</span>{/if}
+            </span>
+            <button class="ro-btn" on:click={() => keepDraft()}>{$_('notes.link_draft_keep')}</button>
+          </div>
+        {/if}
+        {#if readOnlyNote && !baseLocked}
+          <div class="ro-bar" class:editing={editingAnyway} role="status">
+            <span class="material-symbols-rounded">{editingAnyway ? 'edit' : 'edit_off'}</span>
+            <span class="ro-text">{editingAnyway ? $_('notes.read_only_editing') : $_('notes.read_only')}</span>
+            {#if editingAnyway}
+              <button class="ro-btn" on:click={stopEditing}>{$_('notes.read_only_done')}</button>
+            {:else}
+              <button class="ro-btn" on:click={editAnyway}>
+                <span class="material-symbols-rounded">edit</span>{$_('notes.read_only_edit')}
+              </button>
+            {/if}
+          </div>
+        {/if}
         {#if imageAttachments.length || uploading}
           <div class="editor-images">
             <AttachmentGrid attachments={imageAttachments} pending={uploading} editable={!contentLocked}
@@ -1249,14 +1410,14 @@
           on:open={openFile} on:remove={removeImage} />
         {#key editorKey}
           {#if kind === 'text'}
-            <TipTapEditor bind:this={bodyRef} bind:value={body} editable={!contentLocked} showToolbar={!narrow}
+            <TipTapEditor bind:this={bodyRef} bind:value={body} editable={!contentLocked} checkable={!baseLocked} showToolbar={!narrow}
               on:formats={(e) => formats = e.detail}
               slashActions={contentLocked ? [] : ['checklist', 'image', 'file', 'drawing', ...(canRecord ? ['voice'] : []), ...(isOwner ? ['reminder'] : [])]}
               on:slash={(e) => onSlash(e.detail)}
               linkTitles={linkTitles.filter(t => t.toLowerCase() !== title.trim().toLowerCase())}
               placeholder={$_('notes.body_placeholder')} on:change={scheduleText} on:openlink={(e) => openLinked(e.detail)} />
           {:else}
-            <ChecklistEditor bind:this={checklistRef} {items} editable={!contentLocked}
+            <ChecklistEditor bind:this={checklistRef} {items} editable={!contentLocked} checkable={!baseLocked}
               on:add={onItemAdd} on:update={onItemUpdate} on:delete={onItemDelete} on:reorder={onItemReorder}
               on:uncheck-all={onUncheckAll} on:delete-checked={onDeleteChecked} />
           {/if}
@@ -1298,7 +1459,7 @@
               {#each backlinks as b (b.id)}
                 <button class="chip backlink" on:click={() => navigateTo(b.id)}>
                   <span class="material-symbols-rounded">{b.kind === 'checklist' ? 'checklist' : 'description'}</span>
-                  {b.title || $_('notes.untitled')}
+                  <span dir="auto">{b.title || $_('notes.untitled')}</span>
                 </button>
               {/each}
             </div>
@@ -1321,7 +1482,7 @@
               <span class="material-symbols-rounded">close</span>
             </button>
             <div class="fmt-scroll">
-              {#each fmtTools as t (t.key)}
+              {#each fmtTools.filter(t => (t.inTable ? formats.table : t.notInTable ? !formats.table : true)) as t (t.key)}
                 <button class="icon-btn" class:on={formats[t.key]} aria-pressed={!!formats[t.key]} aria-label={$_(t.label)}
                   on:mousedown|preventDefault on:click={() => bodyRef?.format(t.key)}>
                   <span class="material-symbols-rounded">{t.icon}</span>
@@ -1349,6 +1510,8 @@
                   <span class="material-symbols-rounded">mic</span>
                 </button>
               {/if}
+            {/if}
+            {#if !baseLocked}
               <button class="icon-btn" on:mousedown|preventDefault on:click={openColor} aria-label={$_('notes.color')} title={$_('notes.color')}>
                 <span class="material-symbols-rounded">palette</span>
               </button>
@@ -1403,6 +1566,8 @@
                   <span class="material-symbols-rounded">mic</span>
                 </button>
               {/if}
+            {/if}
+            {#if !baseLocked}
               <button class="icon-btn" on:click={openColor} title={$_('notes.color')} aria-label={$_('notes.color')}>
                 <span class="material-symbols-rounded">palette</span>
               </button>
@@ -1509,6 +1674,8 @@
               <span class="material-symbols-rounded">mic</span>{$_('voice.record')}
             </button>
           {/if}
+        {/if}
+        {#if !baseLocked}
           <button class="sheet-item" on:click={() => fromSheet(openColor, moreAnchor)}>
             <span class="material-symbols-rounded">palette</span>{$_('notes.color')}
           </button>
@@ -1547,6 +1714,12 @@
         <span class="material-symbols-rounded">add_shopping_cart</span>{$_('cooktrace.send')}
       </button>
     {/if}
+    {#if noteId && !baseLocked}
+      <button class="sheet-item" role="menuitemcheckbox" aria-checked={readOnlyNote} on:click={() => { moreOpen = false; toggleReadOnly(); }}>
+        <span class="material-symbols-rounded">edit_off</span>{$_('notes.read_only')}
+        {#if readOnlyNote}<span class="material-symbols-rounded sheet-check">check</span>{/if}
+      </button>
+    {/if}
     <button class="sheet-item" on:click={() => fromSheet(archive, moreAnchor)}>
       <span class="material-symbols-rounded">{archived ? 'unarchive' : 'archive'}</span>{archived ? $_('notes.unarchive') : $_('notes.archive')}
     </button>
@@ -1579,21 +1752,23 @@
 </Popover>
 <Popover bind:open={recordOpen} anchor={recordAnchor} label={$_('voice.record')}>
   {#if recordOpen}
-    <VoiceRecorder canAddFile={!contentLocked} on:done={onRecorded} on:cancel={onRecordCancel} on:file={openAudioPicker} />
+    <VoiceRecorder canAddFile={!contentLocked} waitForTap={recordOnTap} on:done={onRecorded} on:cancel={onRecordCancel} on:file={openAudioPicker} />
   {/if}
 </Popover>
-<Popover bind:open={traceOpen} anchor={traceAnchor} label={$_('trace_actions.title')}>
+<Popover bind:open={traceOpen} anchor={traceAnchor} label={$_('trace_actions.title')}
+  closeOnOutside={!traceHolding} beforeClose={() => traceActions?.requestClose() ?? true}>
   {#if traceOpen}
-    <TraceActions {title} {body}
+    <TraceActions bind:this={traceActions} bind:holding={traceHolding} {title} {body}
       on:replace={(e) => applyTraceText(e.detail.markdown)}
       on:prepend={(e) => applyTraceText(`${e.detail.markdown}\n\n${body}`)}
+      on:append={(e) => applyTraceText(body.trim() ? `${body.replace(/\s+$/, '')}\n\n${e.detail.markdown}` : e.detail.markdown)}
       on:checklist={(e) => applyTraceChecklist(e.detail.items)}
       on:close={() => traceOpen = false} />
   {/if}
 </Popover>
 <Popover bind:open={cookOpen} anchor={cookAnchor} label={$_('cooktrace.send')}>
   {#if cookOpen}
-    <CooktraceSend {items} canCheck={!contentLocked} on:sent={(e) => onCooktraceSent(e.detail.uuids)} on:close={() => cookOpen = false} />
+    <CooktraceSend {items} canCheck={!baseLocked} on:sent={(e) => onCooktraceSent(e.detail.uuids)} on:close={() => cookOpen = false} />
   {/if}
 </Popover>
 <Popover bind:open={shareOpen} anchor={shareAnchor} label={$_('sharing.share')}>
@@ -1610,6 +1785,23 @@
   .editor-host { display: contents; }
   .editor-images { margin-bottom: 14px; }
   .pending-voice { list-style: none; margin: 0 0 8px; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+  /* Read Only: what the note is, and Edit for this visit. */
+  .ro-bar {
+    display: flex; align-items: center; gap: 8px; margin: 0 0 10px; padding: 6px 6px 6px 10px;
+    border-radius: 10px; font-size: 13px; color: var(--text-2);
+    background: color-mix(in srgb, var(--text-1) 6%, transparent);
+  }
+  .ro-bar > .material-symbols-rounded { font-size: 18px; color: var(--text-3); }
+  .ro-bar.editing { background: var(--accent-dim); color: var(--text-1); }
+  .ro-bar.editing > .material-symbols-rounded { color: var(--accent); }
+  .ro-text { flex: 1; min-width: 0; }
+  .draft-files { display: block; margin-top: 2px; color: var(--text-3); overflow-wrap: anywhere; }
+  .ro-btn {
+    display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0; height: 30px; padding: 0 10px;
+    border-radius: 8px; font-size: 13px; font-weight: 600; color: var(--accent);
+  }
+  .ro-btn:hover { background: color-mix(in srgb, var(--accent) 12%, transparent); }
+  .ro-btn .material-symbols-rounded { font-size: 17px; }
   .pending-voice li {
     display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: var(--radius-md);
     background: color-mix(in srgb, var(--warning, #ffb547) 12%, transparent); color: var(--text-1); font-size: 13.5px;
@@ -1693,7 +1885,8 @@
      follows (labels, reminder, share, backlinks) would be drawn over the
      middle of the note (#8). */
   .editor-scroll > :global(*) { flex-shrink: 0; }
-  .narrow .editor-scroll { padding: 8px 20px calc(88px + var(--safe-bottom) + var(--kb, 0px)); }
+  .narrow .editor-scroll { padding: 8px 20px calc(36px + var(--safe-bottom) + var(--kb, 0px)); }
+  .narrow:has(> .editor-bar) .editor-scroll { padding-bottom: 36px; scroll-padding-bottom: 12px; }
 
   .editor-chips { display: flex; flex-wrap: wrap; gap: 8px; }
   .chip {
@@ -1717,9 +1910,12 @@
     padding: 10px 16px 10px 22px;
     border-top: 1px solid var(--note-border);
   }
+  /* Below the scroller, not floating over it: the editor scrolls the line
+     being typed into the scroller's view, and behind the bar it was in view
+     but covered. */
   .narrow .editor-bar {
-    position: fixed; left: 0; right: 0; bottom: 0;
-    bottom: var(--kb, 0px);
+    position: relative; flex-shrink: 0;
+    margin-bottom: var(--kb, 0px);
     padding: 6px 8px calc(6px + var(--safe-bottom));
     background: var(--glass-surface);
     border-top-color: color-mix(in srgb, var(--note-glow, var(--accent)) 25%, var(--note-border));

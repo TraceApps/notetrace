@@ -21,6 +21,12 @@ import multer from 'multer';
 import db from '../db.js';
 import { logger } from '../logger.js';
 import { requireAuth, requireAdmin } from '../middleware/auth.js';
+import { isValidTimeZone, processTimeZone } from '../lib/zoned-time.js';
+import { effectiveTimeZone, nextBackupAt, backupFileStamp, newestFirst } from '../lib/backup-schedule.js';
+// Makes the two-step sign-in tables a backup reads and restores (nutritrace#222).
+import { logAfterRestore as logTwoStepAfterRestore } from '../lib/two-step.js';
+import { keepSessionVersions } from '../lib/session-version.js';
+import { sealStoredSecrets } from '../lib/secret-settings.js';
 
 const router = express.Router();
 router.use(requireAuth);
@@ -67,42 +73,68 @@ export function getScheduleConfig() {
                  : (_cfg('backup_time') && /^\d{1,2}:\d{2}$/.test(_cfg('backup_time'))) ? _cfg('backup_time')
                  : DEFAULT_TIME;
   const retention = Math.max(1, Math.min(99, parseInt(envRetention || _cfg('backup_retention') || DEFAULT_RETENTION, 10) || DEFAULT_RETENTION));
+  // The zone the time is in: saved with it from the browser that set it
+  // (#44); none (older installs, a schedule set by environment) runs in the
+  // server's own zone, TZ or UTC. Environment-set schedules follow TZ.
+  const saved = isBackupEnvLocked() ? null : (_cfg('backup_time_zone') || null);
+  const timeZone = isValidTimeZone(saved) ? saved : null;
+  const lastAutoRun = _cfg('backup_last_auto_run') || null;
+  const setAt = _cfg('backup_schedule_set_at') || null;
   return {
     schedule, time, retention,
-    lastAutoRun:   _cfg('backup_last_auto_run')   || null,
+    timeZone,
+    runsIn:        effectiveTimeZone(timeZone),
+    serverTimeZone: processTimeZone(),
+    setAt,
+    nextRunAt:     nextBackupAt({ schedule, time, timeZone, lastAutoRun, setAt }),
+    lastAutoRun,
     lastAutoError: _cfg('backup_last_auto_error') || null,
     envLocked:     isBackupEnvLocked(),
   };
 }
 
-export function setScheduleConfig({ schedule, time, retention }) {
+export function setScheduleConfig({ schedule, time, retention, timeZone }) {
   if (isBackupEnvLocked()) {
     const err = new Error('Backup schedule is locked by environment variable');
     err.code = 'ENV_LOCKED';
     throw err;
   }
+  // Every field checked before any is saved: a bad one changes nothing.
+  const writes = [];
   if (schedule != null) {
     if (!SCHEDULES.has(schedule)) throw new Error('schedule must be one of: off, daily, weekly, monthly');
-    _setCfg('backup_schedule', schedule);
+    writes.push(['backup_schedule', schedule]);
   }
   if (time != null) {
     if (!/^\d{1,2}:\d{2}$/.test(time)) throw new Error('time must be HH:MM');
     const [h, m] = time.split(':').map(n => parseInt(n, 10));
     if (h < 0 || h > 23 || m < 0 || m > 59) throw new Error('time out of range');
-    _setCfg('backup_time', `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`);
+    writes.push(['backup_time', `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`]);
   }
   if (retention != null) {
     const r = parseInt(retention, 10);
     if (!Number.isFinite(r) || r < 1 || r > 99) throw new Error('retention must be 1-99');
-    _setCfg('backup_retention', String(r));
+    writes.push(['backup_retention', String(r)]);
   }
+  // An IANA zone such as "America/New_York"; '' goes back to the server's zone.
+  if (timeZone !== undefined) {
+    if (timeZone === null || timeZone === '') writes.push(['backup_time_zone', '']);
+    else if (!isValidTimeZone(timeZone)) throw new Error('timeZone must be an IANA time zone, such as America/New_York');
+    else writes.push(['backup_time_zone', timeZone]);
+  }
+  // When it was set, for a first run that comes at its time (backup-schedule.js).
+  if (schedule != null || time != null || timeZone !== undefined) writes.push(['backup_schedule_set_at', new Date().toISOString()]);
+  db.transaction(() => { for (const [k, v] of writes) _setCfg(k, v); })();
   return getScheduleConfig();
 }
 
 /** Create a full ZIP backup on disk; shared by POST / and the scheduler. */
-export function createBackup() {
-  const timestamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
-  const filename  = `notetrace-backup-${timestamp}.zip`;
+export function createBackup({ now = Date.now() } = {}) {
+  // Named in the schedule's zone with its offset (#44). Never overwrite: two
+  // backups in the same second get a number.
+  const timestamp = backupFileStamp(getScheduleConfig().timeZone, now);
+  let filename = `notetrace-backup-${timestamp}.zip`;
+  for (let n = 2; fs.existsSync(path.join(BACKUPS_DIR, filename)); n++) filename = `notetrace-backup-${timestamp}-${n}.zip`;
   const destPath  = path.join(BACKUPS_DIR, filename);
   const zip = new AdmZip();
   zip.addFile('database.json', Buffer.from(JSON.stringify(dumpDatabase(), null, 2), 'utf8'));
@@ -125,16 +157,19 @@ export function createBackup() {
   }
   zip.writeZip(destPath);
   const stat = fs.statSync(destPath);
-  return { filename, size: stat.size, createdAt: new Date().toISOString() };
+  return { filename, size: stat.size, createdAt: new Date(now).toISOString() };
 }
 
 /** Delete archives beyond the retention limit, keeping the N newest. */
 export function pruneOldBackups(retention) {
   const keep = Math.max(1, Math.min(99, parseInt(retention, 10) || DEFAULT_RETENTION));
-  const all = fs.readdirSync(BACKUPS_DIR)
+  // Newest first by when each was made, read from the name (local time with
+  // its offset since #44, UTC before), so a copied folder that lost its file
+  // dates still keeps the right ones; the file's date only for other names.
+  const all = newestFirst(fs.readdirSync(BACKUPS_DIR)
     .filter(f => f.startsWith('notetrace-backup-') && f.endsWith('.zip'))
-    .sort()
-    .reverse();
+    .map(name => ({ name, mtime: (() => { try { return fs.statSync(path.join(BACKUPS_DIR, name)).mtimeMs; } catch { return 0; } })() })))
+    .map(x => x.name);
   const toDelete = all.slice(keep);
   for (const f of toDelete) {
     try { fs.unlinkSync(path.join(BACKUPS_DIR, f)); }
@@ -210,6 +245,11 @@ function dumpDatabase() {
     // restore doesn't quietly break whatever calls this server.
     api_tokens:            _selectIfExists('api_tokens'),
     webhooks:              _selectIfExists('webhooks'),
+    // Two-step sign-in (nutritrace#222): secrets stay locked with this
+    // server's two-step key, which is never in the archive; recovery codes
+    // are hashes.
+    user_two_step:   db.prepare('SELECT * FROM user_two_step').all(),
+    user_two_step_recovery: db.prepare('SELECT * FROM user_two_step_recovery').all(),
   };
 }
 
@@ -224,11 +264,15 @@ function _selectIfExists(table) {
 function restoreFromZip(zip) {
   const data = JSON.parse(zip.readAsText('database.json'));
 
-  db.transaction(() => {
+  // Signed-out sessions stay signed out (lib/session-version.js).
+  keepSessionVersions(() => db.transaction(() => {
     // Defer FK checks until COMMIT so child rows can insert before their
     // parents within the same transaction. Standard SQLite pattern for
     // tree restores.
     db.pragma('defer_foreign_keys = ON');
+    // What devices may hold of the tables that say a row is gone only with
+    // its deleted_at, read before the wipe (keepGone, below).
+    const before = rowsBefore(data);
     // Wipe in dependency order, children before parents.
     db.prepare('DELETE FROM note_labels').run();
     db.prepare('DELETE FROM note_members').run();
@@ -276,7 +320,7 @@ function restoreFromZip(zip) {
       const colList = cols.join(', ');
       const ph = cols.map(c => '@' + c).join(', ');
       const ins = db.prepare(`INSERT OR IGNORE INTO ${table} (${colList}) VALUES (${ph})`);
-      const defaults = Object.fromEntries(cols.map(c => [c, null]));
+      const defaults = _defaultsOf(table);
       for (const r of rows) ins.run(_withDefaults(r, defaults));
     }
     _bulkRestoreSchemaDriven('ai_chat_history', data.ai_chat_history);
@@ -291,21 +335,48 @@ function restoreFromZip(zip) {
     // Side tables. Schema-driven INSERTs (column list pulled from PRAGMA)
     // so a backup made on a slightly different schema version still
     // restores cleanly: extra columns get nulled, missing columns skipped.
+    // Emptied first even when the backup holds none of it: an invite made
+    // since (its maker's delete leaves it) doesn't stay.
     function _restoreTable(table, rows) {
-      if (!Array.isArray(rows) || rows.length === 0) return;
       const cols = _columnsOf(table);
       if (cols.length === 0) return; // table not present in this build
       try { db.prepare(`DELETE FROM ${table}`).run(); } catch {}
+      if (!Array.isArray(rows) || rows.length === 0) return;
       const colList = cols.join(', ');
       const ph = cols.map(c => '@' + c).join(', ');
       const ins = db.prepare(`INSERT OR IGNORE INTO ${table} (${colList}) VALUES (${ph})`);
-      const defaults = Object.fromEntries(cols.map(c => [c, null]));
+      const defaults = _defaultsOf(table);
       for (const r of rows) ins.run(_withDefaults(r, defaults));
     }
     // See TODO(review) in dumpDatabase: pending invitations only.
     _restoreTable('invite_tokens',         data.invite_tokens);
     _restoreTable('api_tokens',            data.api_tokens);
     _restoreTable('webhooks',              data.webhooks);
+
+    // Two-step sign-in (nutritrace#222): secrets as stored (locked with this
+    // server's two-step key, so on another server they can't be opened and
+    // the person signs in with a recovery code or has it reset) and the
+    // hashes of recovery codes. A backup from before it has none: two-step
+    // sign-in is off for everyone after restoring it. The users above
+    // cascaded the old rows away; rows for an account the archive lacks are
+    // skipped.
+    db.prepare('DELETE FROM user_two_step').run();
+    db.prepare('DELETE FROM user_two_step_recovery').run();
+    const restoredUsers = new Set(db.prepare('SELECT id FROM users').all().map(r => r.id));
+    const insTwoStep = db.prepare(`
+      INSERT OR IGNORE INTO user_two_step (user_id, secret_enc, enabled, last_step, created_at, enabled_at)
+      VALUES (@user_id, @secret_enc, @enabled, @last_step, COALESCE(@created_at, datetime('now')), @enabled_at)
+    `);
+    for (const t of (data.user_two_step || []).filter(x => restoredUsers.has(x.user_id))) insTwoStep.run({
+      enabled: 0, last_step: 0, created_at: null, enabled_at: null, ...t,
+    });
+    const insRecovery = db.prepare(`
+      INSERT OR IGNORE INTO user_two_step_recovery (id, user_id, code_hash, used_at, created_at)
+      VALUES (@id, @user_id, @code_hash, @used_at, COALESCE(@created_at, datetime('now')))
+    `);
+    for (const r of (data.user_two_step_recovery || []).filter(x => restoredUsers.has(x.user_id))) insRecovery.run({
+      id: null, used_at: null, created_at: null, ...r,
+    });
 
     // OIDC — restore only when target tables exist.
     try {
@@ -341,7 +412,11 @@ function restoreFromZip(zip) {
         email_verified: 0, last_login_at: null, created_at: null,
       }));
     } catch {} // tables don't exist — skip silently
-  })();
+
+    // Rows a device may hold that the backup doesn't: kept as deleted, so
+    // devices drop them.
+    keepGone(before);
+  })(), data.users);
 
   // Restore images — guard against zip-slip and zip-bomb attacks
   fs.mkdirSync(UPLOADS_DIR, { recursive: true });
@@ -371,6 +446,96 @@ function restoreFromZip(zip) {
     fs.mkdirSync(path.dirname(dest), { recursive: true });
     fs.writeFileSync(dest, bytes);
   }
+  logTwoStepAfterRestore();
+  // A backup from before TraceApps/cooktrace#92 holds secrets in the clear: stored encrypted.
+  try { sealStoredSecrets(db); } catch (e) { logger.warn(`[secrets] not sealed after restore: ${e.message}`); }
+}
+
+// A column a backup's row doesn't have (one added since it was made) gets
+// the column's own default, as an upgrade gives the rows it already has:
+// NULL into a NOT NULL column would make INSERT OR IGNORE drop the whole row.
+function _defaultsOf(table) {
+  const out = {};
+  for (const c of db.prepare(`PRAGMA table_info(${table})`).all()) {
+    out[c.name] = null;
+    if (c.dflt_value != null) {
+      try { out[c.name] = db.prepare(`SELECT ${c.dflt_value} AS v`).get().v; } catch { /* left empty */ }
+    }
+  }
+  return out;
+}
+
+// Tables whose rows a device pulls whole and that say a row is gone only by
+// its deleted_at (routes/sync.js TABLES, softDelete), and the shares that
+// tell someone a note is no longer theirs (revokedNoteIds), parents first,
+// with who has to be the same before and after the restore for a row to be
+// theirs (an account: its id, username and when it was made).
+const KEEP_GONE = ['labels', 'notes', 'checklist_items', 'note_attachments', 'note_labels', 'note_members'];
+// The rows of `t` the backup doesn't hold (by `key`), read one at a time so
+// the rest never sits in memory beside the backup.
+function _notIn(data, t, key = 'id') {
+  const backed = new Set((Array.isArray(data?.[t]) ? data[t] : []).map(r => r?.[key]));
+  const out = [];
+  try { for (const r of db.prepare(`SELECT * FROM ${t}`).iterate()) if (!backed.has(r[key])) out.push(r); } catch { /* not in this build */ }
+  return out;
+}
+
+function rowsBefore(data) {
+  const out = Object.fromEntries(KEEP_GONE.map(t => [t, _notIn(data, t)]));
+  try { out.sharedIds = db.prepare('SELECT id FROM note_members WHERE deleted_at IS NULL').all().map(r => r.id); } catch { out.sharedIds = []; }
+  out.users = new Map(db.prepare('SELECT id, username, created_at FROM users').all().map(u => [u.id, `${u.username}\n${u.created_at}`]));
+  return out;
+}
+
+/**
+ * A row a device may hold that the restore took away is put back deleted,
+ * as the app deletes a note with what it holds (deleted_at and updated_at
+ * now, one time for all, which db.js stamps like any delete), so every device that pulls it drops its copy (a note
+ * made after the backup, an item ticked into a list since, a note shared
+ * since), and an older edit queued on a phone doesn't bring it back. Only
+ * for the same people: an account that is someone else in the backup, or
+ * isn't in it, gets nothing of the other's. A link to a row that isn't
+ * there is left empty (or the row stays out, when it needs one), so the
+ * restore's foreign keys hold. A note's public link goes, so it no longer
+ * opens it.
+ */
+function keepGone(before) {
+  const usersNow = new Map(db.prepare('SELECT id, username, created_at FROM users').all().map(u => [u.id, `${u.username}\n${u.created_at}`]));
+  // A row with no account is the one user's of a server without accounts:
+  // the same only when there were none before and are none now (restored
+  // onto a server with accounts, it would be handed to one of them).
+  const solo = before.users.size === 0 && usersNow.size === 0;
+  const same = id => (id == null ? solo : usersNow.has(id) && usersNow.get(id) === before.users.get(id));
+  const ts = new Date().toISOString().replace('T', ' ').replace('Z', ''); // as lib/notes.js stampNow
+  for (const t of KEEP_GONE) {
+    const info = db.prepare(`PRAGMA table_info(${t})`).all();
+    if (!info.length || !before[t]?.length) continue;
+    const cols = info.map(c => c.name);
+    const notNull = new Set(info.filter(c => c.notnull).map(c => c.name));
+    const fks = db.prepare(`PRAGMA foreign_key_list(${t})`).all()
+      .map(f => ({ from: f.from, there: db.prepare(`SELECT 1 FROM ${f.table} WHERE ${f.to || 'id'} = ?`) }));
+    const has = db.prepare(`SELECT 1 FROM ${t} WHERE id = ?`);
+    const ins = db.prepare(`INSERT OR IGNORE INTO ${t} (${cols.join(', ')}) VALUES (${cols.map(c => '@' + c).join(', ')})`);
+    const del = db.prepare(`UPDATE ${t} SET deleted_at = @ts, updated_at = @ts WHERE id = @id`);
+    for (const r of before[t]) {
+      if (has.get(r.id) || !same(r.user_id)) continue;
+      const row = { ...Object.fromEntries(cols.map(c => [c, null])), ...r };
+      let ok = true;
+      for (const f of fks) {
+        if (row[f.from] == null || f.there.get(row[f.from])) continue;
+        if (notNull.has(f.from)) { ok = false; break; }
+        row[f.from] = null;
+      }
+      if (!ok) continue;
+      if (t === 'notes') row.share_token = null;
+      if (ins.run(row).changes && r.deleted_at == null) del.run({ ts, id: r.id });
+    }
+  }
+  // A share the backup holds as removed that was there before the restore
+  // (shared again since, under the same row): told to the person's devices
+  // now (revokedNoteIds reads updated_at; shares have no synced_at).
+  const told = db.prepare('UPDATE note_members SET updated_at = @ts WHERE id = @id AND deleted_at IS NOT NULL');
+  for (const id of before.sharedIds) told.run({ ts, id });
 }
 
 function _columnsOf(table) {

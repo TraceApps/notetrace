@@ -12,22 +12,45 @@ import './styles/animations.css';
 import './styles/buttons.css';
 import './styles/forms.css';
 import './styles/fold.css';
+import './lib/bar-theme.js';
 import App from './App.svelte';
+import { applyBannerText } from './stores/settings.js';
 import { DB } from './lib/db.js';
 import { initI18n } from './i18n/index.js';
+import { Capacitor } from '@capacitor/core';
+import { installPlainHttpGuard } from './lib/plain-http-guard.js';
+import { mediaPolicy } from './lib/plain-http.js';
+import { shareServerMediaOrigins } from './lib/server-media.js';
 import { publicNoteToken } from './lib/platform.js';
+
+// Android app: plain http:// only to a confirmed server on your own network
+// (lib/plain-http.js, from TraceApps/nutritrace#194). The fetch and
+// XMLHttpRequest guard goes in before the app starts (no module keeps its own
+// copy of fetch when it loads); images, audio, video and frames get the same
+// rule as a Content-Security-Policy.
+if (Capacitor.isNativePlatform()) {
+  installPlainHttpGuard();
+  const csp = document.createElement('meta');
+  csp.httpEquiv = 'Content-Security-Policy';
+  csp.content = mediaPolicy();
+  document.head.prepend(csp);
+  shareServerMediaOrigins();
+}
 
 initI18n();
 
-// Sync system theme changes when appearance = 'system'
-window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', e => {
-  const appearance = localStorage.getItem('wl_appearance') || 'system';
-  if (appearance === 'system') {
-    document.documentElement.setAttribute('data-theme', e.matches ? 'dark' : 'light');
-    const meta = document.getElementById('theme-color-meta');
-    if (meta) meta.content = e.matches ? '#0A0B0F' : '#F5F7FA';
-  }
-});
+// The system's light or dark is followed only when the choice saved for this
+// account is System (DB.getSetting, as the settings store reads it). The
+// browser bar keeps the accent's color, as applyAppearance leaves it; only
+// before an accent is set does it take the theme's own.
+function followSystemTheme(e) {
+  if (DB.getSetting('appearance', 'system') !== 'system') return;
+  document.documentElement.setAttribute('data-theme', e.matches ? 'dark' : 'light');
+  const meta = document.getElementById('theme-color-meta');
+  if (meta && ['#0A0B0F', '#F5F7FA'].includes(meta.content)) meta.content = e.matches ? '#0A0B0F' : '#F5F7FA';
+  applyBannerText();
+}
+window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', followSystemTheme);
 
 // A public note link (/n/<token>) opens on its own: no sign-in, no local
 // database, no sync, just the note.

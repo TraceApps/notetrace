@@ -70,8 +70,16 @@ class MainActivity : ComponentActivity() {
         setContent { WearApp(store) }
     }
 
+    override fun onPause() {
+        WatchUpdate.onScreen = false
+        super.onPause()
+    }
+
     override fun onResume() {
         super.onResume()
+        // An update the phone is already on, asked about now that you're looking.
+        WatchUpdate.onScreen = true
+        WatchUpdate.check(applicationContext, onScreen = true)
         // Coming back from the watch face should show current lists.
         lifecycleScope.launch { store.refresh() }
     }
@@ -96,7 +104,8 @@ fun WearApp(store: WearStore) {
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
-                    flash + (if (state.offline || state.pending > 0) ", waiting for a connection" else ""),
+                    // A refusal isn't waiting for anything.
+                    flash + (if ((state.offline || state.pending > 0) && flash != "Read Only") ", waiting for a connection" else ""),
                     textAlign = TextAlign.Center,
                     style = MaterialTheme.typography.titleMedium,
                 )
@@ -190,7 +199,7 @@ private fun HomeScreen(store: WearStore, nav: NavHostController) {
             ) {
                 Message(
                     title = "Pair from your phone",
-                    body = "Open NoteTrace on your phone and sign in. The watch pairs itself.",
+                    body = "Open NoteTrace on your phone. The watch pairs itself.",
                 )
             }
             return@ScreenScaffold
@@ -267,14 +276,20 @@ private fun ChecklistScreen(store: WearStore, noteId: Long) {
     val state by store.state.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     val listState = rememberScalingLazyListState()
-    val note = state.checklists.firstOrNull { it.id == noteId }
+    val note = state.checklists.firstOrNull { it.id == noteId } ?: state.reminders.firstOrNull { it.id == noteId }
     val items = state.items[noteId].orEmpty()
     val speak = rememberSpeech("Say the item") { said -> scope.launch { store.addSpokenItem(noteId, said) } }
 
     ScreenScaffold(scrollState = listState) {
         CrownColumn(listState) {
             item { ListHeader { Text(note?.title ?: "Checklist", maxLines = 2, overflow = TextOverflow.Ellipsis) } }
-            item { SpeakButton("Add an item", speak) }
+            if (note?.readOnly == true) {
+                // Read Only, set on the phone: ticking is using the list, adding
+                // to it is changing it (TraceApps/notetrace#30).
+                item { Message(title = "Read Only", body = "Turn it off on your phone to add items.") }
+            } else {
+                item { SpeakButton("Add an item", speak) }
+            }
             if (items.isEmpty()) {
                 item { Message(title = if (state.loading) "Loading" else "Empty list", body = "") }
             }
@@ -454,8 +469,8 @@ private fun ItemRow(text: String, checked: Boolean, amount: String = "", onToggl
 private fun StatusLine(state: WearStore.State) {
     val text = when {
         state.error != null -> state.error
-        state.offline && state.pending > 0 -> "Offline, ${state.pending} waiting"
-        state.offline -> "Offline"
+        state.offline && state.pending > 0 -> "${state.offlineWhy ?: "Offline"}, ${state.pending} waiting"
+        state.offline -> state.offlineWhy ?: "Offline"
         state.pending > 0 -> "${state.pending} waiting"
         else -> ""
     }

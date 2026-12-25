@@ -6,6 +6,10 @@
  */
 
 import { Capacitor, CapacitorCookies } from '@capacitor/core';
+import { get } from 'svelte/store';
+import { _ } from 'svelte-i18n';
+import { classifyServerAddress } from './local-address.js';
+import { serverMediaUrl, serverMediaSource } from './server-media.js';
 
 /**
  * True when running inside the Capacitor native shell (Android / iOS).
@@ -125,28 +129,34 @@ export function healthNeedsSetup(res) {
 
 /**
  * Translate a connect-server error into something the user can act on.
- * Release-signed Android APKs ship with a strict network_security_config
- * that blocks cleartext (http://) traffic — the WebView and CapacitorHttp
- * surface this as a generic network error or "ERR_CLEARTEXT_NOT_PERMITTED".
- * If the user typed an http:// URL, point them at the HTTPS setup docs
- * instead of leaving them staring at a generic failure.
+ * `t` is svelte-i18n's translate function ($_); without it the current one.
+ *
+ * The Android app uses plain http:// only with a server on your own network,
+ * after the warning (lib/plain-http.js, from TraceApps/nutritrace#194); any
+ * other http:// address is refused before a request is made. So a plain-HTTP
+ * failure is either that refusal, or a local server the phone can't reach (a
+ * wrong address, or not on the same network or VPN), and the message says which.
  */
-export function explainConnectError(rawError, serverUrl) {
+export function explainConnectError(rawError, serverUrl, t) {
+  const say = (key, values, english) => {
+    try {
+      const said = (t || get(_))(key, values ? { values } : undefined);
+      if (said && said !== key) return said;
+    } catch { /* i18n not started */ }
+    return english;
+  };
+  const fallback = rawError?.message || 'Could not reach server';
+  if (!isNative) return fallback;
+  const kind = classifyServerAddress(serverUrl);
+  if (kind === 'invalid') return say('plain_http.invalid_address', null, 'Enter an address that starts with http:// or https://.');
   const msg = (rawError?.message || String(rawError) || '').toLowerCase();
-  const isHttp = typeof serverUrl === 'string' && serverUrl.toLowerCase().startsWith('http://');
-  const looksLikeCleartextBlock =
-    msg.includes('cleartext') ||
-    msg.includes('err_cleartext') ||
-    (isNative && isHttp && (msg.includes('network') || msg.includes('not reachable') || msg.includes('failed to fetch')));
-  if (isHttp && looksLikeCleartextBlock) {
-    return 'This build only allows HTTPS connections. Set up a reverse proxy (Caddy, Tailscale, Cloudflare Tunnel) or install a debug APK. See DEPLOY.md → Connecting from Android.';
+  if (kind === 'public' || rawError?.code === 'PLAIN_HTTP_BLOCKED' || msg.includes('cleartext')) {
+    return say('plain_http.refused_short', null, 'Plain HTTP works only with a server on your own network. Use an https:// address for this server.');
   }
-  if (isHttp && isNative) {
-    // Plain http on native — even if it succeeded, surface the warning so
-    // users on debug builds know release builds will reject this URL.
-    return rawError?.message || 'Could not reach server';
+  if (kind === 'local' && /network|not reachable|failed to fetch|connect|timed? ?out|unreachable/.test(msg)) {
+    return say('plain_http.unreachable', { url: serverUrl }, `Couldn't reach ${serverUrl}.`);
   }
-  return rawError?.message || 'Could not reach server';
+  return fallback;
 }
 
 /**
@@ -202,15 +212,22 @@ export function iconUrl(path) {
   return `${resolved}?v=${encodeURIComponent(v)}`;
 }
 
-// WebView's own origin — historically https://localhost, now
-// https://app.notetrace.local after the hostname flip for password-
-// manager identity. Resolved once at load time; any absolute URL that
+// WebView's own origin: https://app.notetrace.local, the hostname set in
+// capacitor.config.ts for password-manager identity since the first
+// release. Resolved once at load time; any absolute URL that
 // begins with this origin is already a bundled asset served from the
 // APK and doesn't need further path resolution.
 const _webviewOrigin = typeof window !== 'undefined' ? window.location.origin : '';
 
+// Files the app ships under these paths (public/), used as they are in the
+// Android app rather than fetched from the server.
+const BUNDLED_ASSET_PREFIXES = ['/icons/', '/fonts/'];
+
 export function resolveAssetUrl(path) {
   if (!path) return path;
+  // Resolved once already: start again from the server's address, so the
+  // offline copy is found when there is one (lib/server-media.js).
+  if (isNative) path = serverMediaSource(path);
   if (path.startsWith('data:')) return path;
   if (_webviewOrigin && path.startsWith(_webviewOrigin)) return path;
   // Local-mode images live as file:// URIs in Capacitor's Data dir.
@@ -236,6 +253,9 @@ export function resolveAssetUrl(path) {
     }
   }
   if (isNative) {
+    // The app's own icons ship inside it: no server needed, and no waiting
+    // on one that's slow or plain HTTP.
+    if (BUNDLED_ASSET_PREFIXES.some(p => path.startsWith(p))) return path;
     // Always check local image cache first (fastest, works offline + disconnected)
     if (_imageMap[path]) return _imageMap[path];
     const url = getServerUrl() || localStorage.getItem('note:lastServerUrl') || '';
@@ -253,9 +273,10 @@ export function resolveAssetUrl(path) {
     // hero images and NT federation pantry photos. The proxy is still
     // available; it just shouldn't be the default rendering path.
     if (path.startsWith('https://')) return path;
-    // Server-hosted images
-    if (url && !path.startsWith('http')) return url + path;
-    if (path.startsWith('http')) return path;
+    // Server-hosted images. A plain-HTTP server's go through the app's own
+    // origin (lib/server-media.js).
+    if (url && !path.startsWith('http')) return serverMediaUrl(url + path);
+    if (path.startsWith('http')) return serverMediaUrl(path);
   }
   // PWA: prefix server-relative paths with base path so they resolve under
   // the configured subpath instead of the document root.

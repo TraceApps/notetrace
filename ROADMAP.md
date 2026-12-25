@@ -8,12 +8,15 @@ Items marked ~~strikethrough~~ have been implemented.
 ## Foundation
 
 - ~~Accounts, user management, OIDC SSO~~
+- ~~Two-step sign-in with recovery codes~~
+- ~~A demo in the browser~~
 - ~~Full-database backups, scheduled auto-backups, restore~~
 - ~~Android app with offline local mode and server sync~~
 - ~~In-app updates (Stable and Dev channels)~~
 - ~~Trace AI assistant (multi-provider)~~
 - ~~Push notifications via Apprise, Gotify, ntfy~~
 - ~~API tokens, webhooks, MCP endpoint~~
+- ~~Public REST API for adding notes and tasks from another app, with a token that can do nothing else (#42)~~
 
 ## Core Notes
 
@@ -23,6 +26,9 @@ Items marked ~~strikethrough~~ have been implemented.
 - ~~Pin, archive, trash (30-day purge)~~
 - ~~Labels with colors, note colors~~
 - ~~Full-text search across titles, bodies, and checklist items~~
+- ~~Tables in text notes~~ ([#26](https://github.com/TraceApps/notetrace/issues/26))
+- ~~Read Only notes~~ ([#30](https://github.com/TraceApps/notetrace/issues/30))
+- ~~Right-to-left writing~~ ([#21](https://github.com/TraceApps/notetrace/issues/21))
 - ~~Version history with one-tap restore~~
 - ~~Uncheck All and Delete Checked on a checklist, from the checked-items bar, with Undo, on the web, Android, and the watch~~ ([#7](https://github.com/TraceApps/notetrace/issues/7))
 
@@ -109,3 +115,5 @@ Items marked ~~strikethrough~~ have been implemented.
 - ~~Voice capture that spots a time and sets the reminder with it~~
 - ~~A picker for which notes go on the watch, for a library too big to scroll on a wrist~~
 - ~~Wear OS APK published with each release, alongside the phone one~~
+- ~~Works through the phone in Local mode, with no server~~
+- ~~The watch app updates itself~~

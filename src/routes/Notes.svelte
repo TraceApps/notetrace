@@ -40,13 +40,17 @@
   import { labelAndDescendantIds } from '../lib/label-tree.js';
   import { isNative } from '../lib/platform.js';
   import NoteCard from '../components/notes/NoteCard.svelte';
-  import { pendingShare, shareToNote, takeSharedFiles } from '../lib/share-intent.js';
+  import { pendingShare, shareToNote, takeSharedFiles, clearOldShares } from '../lib/share-intent.js';
+  import { takeAppNewNote } from '../lib/new-note-intent.js';
   import { FILTER_TYPES, emptyFilters, hasFilters, matchesFilters, toggleFilter } from '../lib/note-filters.js';
   import { recordingSupported } from '../lib/voice-recorder.js';
   import { longpress } from '../lib/long-press.js';
   import { growOnScroll } from '../lib/grow-on-scroll.js';
   import { searchTerms } from '../lib/highlight.js';
   import { portal } from '../lib/portal.js';
+  import { pastedImage } from '../lib/paste-image.js';
+  import { pasteIsForPage } from '../lib/paste-target.js';
+  import { isImageFile } from '../lib/note-images.js';
   import { dialogFocus } from '../lib/dialog-focus.js';
   import { itemAfterPatch } from '../../server/lib/task-rules.js';
   import { todayStr } from '../lib/due-dates.js';
@@ -237,6 +241,7 @@
   const focusSearch = () => { openSearch(); };
   onMount(() => {
     refreshLabels();
+    clearOldShares();   // files from a web share never opened don't stay in the browser
     window.addEventListener('note:focus-search', focusSearch);
   });
   onDestroy(() => {
@@ -308,20 +313,44 @@
   let newOpen = false, newAnchor = null;
   let paneKey = 0;
   let paneRef;
+  // Moves on with every note asked for in the pane, so only the last one
+  // picked opens (arrow keys held down, a pick made while a link opens).
+  let paneSeq = 0;
   async function openInPane(entry) {
+    const seq = ++paneSeq;
     const hadPane = !!pane;
-    try { await paneRef?.flush?.(); } catch { /* keep going */ }
+    // The note in the pane closes the way Done closes it (saved, its links
+    // follow a rename, removed if emptied here), then the next one opens.
+    const leftId = paneRef?.currentNoteId?.() ?? null;
+    let left = null;
+    try { left = await paneRef?.leave?.(); } catch { /* keep going */ }
+    if (seq !== paneSeq) return;
+    if (entry.note && left) {
+      // Its own row picked again after it was emptied: it's gone, not reopened.
+      if (left.id == null && leftId != null && entry.note.id === leftId) {
+        pane = null;
+        load();
+        return;
+      }
+      // The list's copy is from before: the note just left, or one whose
+      // [[links]] that note's rename just changed, opens as it is now.
+      if (left.renamed || entry.note.id === leftId) {
+        try { entry = { ...entry, note: (await NoteApi.getNote(entry.note.id)) || entry.note }; } catch { /* the list's copy */ }
+        if (seq !== paneSeq) return;
+      }
+    }
     pane = entry;
     paneKey++;
     if (hadPane) load();   // the note just left may have changed
   }
   async function closePane(e) {
     const target = e?.detail?.navigate;
+    const seq = ++paneSeq;
     pane = null;
     load();
     if (target) {
       await tick();
-      try { const n = await NoteApi.getNote(target); if (n) openInPane({ note: n }); } catch { /* gone */ }
+      try { const n = await NoteApi.getNote(target); if (n && seq === paneSeq) openInPane({ note: n }); } catch { /* gone */ }
     }
   }
   // Unfolding with a note open full screen moves it into the pane, and folding
@@ -329,26 +358,40 @@
   let overlayRef;
   let moving = false;
   async function _openedNote(ref, entry) {
+    // Still open, in the other editor: nothing closes here, and its links
+    // follow a rename from the title it first opened with. Taken before
+    // anything waits, as the editor may already be on its way out.
+    const openedAs = ref?.handOff?.() ?? null;
     try { await ref?.flush?.(); } catch { /* keep going */ }
     const id = ref?.currentNoteId?.() ?? entry?.note?.id ?? null;
-    if (id == null) return null;
-    try { return await NoteApi.getNote(id); } catch { return null; }
+    let note = null;
+    if (id != null) { try { note = await NoteApi.getNote(id); } catch { /* gone */ } }
+    // Not to be had again (no connection): it closes the way Done does instead.
+    if (!note) { try { await ref?.finish?.(); } catch { /* keep going */ } return null; }
+    return { note, openedAs };
   }
   async function moveOverlayToPane() {
     moving = true;
+    paneSeq++;   // a pick still on its way doesn't open over this
     const entry = editing;
-    const note = await _openedNote(overlayRef, entry);
+    // A note already in the pane (a share opened over it) closes first, so
+    // a rename there reaches the note coming over before it's read.
+    if (pane) { try { await paneRef?.leave?.(); } catch { /* keep going */ } }
+    const moved = await _openedNote(overlayRef, entry);
     editing = null;
-    pane = note ? { note } : { kind: entry.kind || 'text', labels: entry.labels || [], prefill: entry.prefill || null };
+    pane = moved ? moved : { kind: entry.kind || 'text', labels: entry.labels || [], prefill: entry.prefill || null };
     paneKey++;
     moving = false;
     load();
   }
   async function movePaneToOverlay(reopen) {
     moving = true;
-    const note = await _openedNote(paneRef, pane);
+    paneSeq++;   // a pick still on its way doesn't open over this
+    // Closing the pane (another layout picked) closes its note like Done.
+    const moved = reopen ? await _openedNote(paneRef, pane) : null;
+    if (!reopen) { try { await paneRef?.leave?.(); } catch { /* keep going */ } }
     pane = null;
-    if (reopen && note) editing = { note };
+    if (moved) editing = moved;
     moving = false;
     load();
   }
@@ -426,11 +469,12 @@
     if (splitPane) openInPane(entry);
     else editing = entry;
   }
-  // A quick voice note: a new note that opens straight into recording.
+  // A quick voice note: a new note that opens straight into recording. One
+  // opened from a link waits for a tap on Record (waitForTap).
   const canRecordVoice = recordingSupported();
-  function newVoiceNote() {
+  function newVoiceNote(waitForTap = false) {
     if (!canRecordVoice) return;
-    const entry = { kind: 'text', labels: labelId != null ? [labelId] : [], voice: true };
+    const entry = { kind: 'text', labels: labelId != null ? [labelId] : [], voice: true, voiceWait: waitForTap };
     if (splitPane) openInPane(entry);
     else editing = entry;
   }
@@ -465,7 +509,9 @@
     if (fresh) {
       replaceRoute(path);
       await tick();
-      if (fresh === 'voice') newVoiceNote();
+      // A voice note asked for by the app's own shortcut or widget records at
+      // once; the same address from a link waits for a tap on Record.
+      if (fresh === 'voice') newVoiceNote(!takeAppNewNote('voice'));
       else if (fresh === 'drawing') newDrawingNote();
       else newNote(fresh === 'checklist' ? 'checklist' : 'text');
       return;
@@ -473,7 +519,10 @@
     if (params.get('share') === '1') {
       const prefill = shareToNote({ title: params.get('title'), text: params.get('text'), url: params.get('url') });
       replaceRoute(path);
+      // Any page can send the share POST or link here, so a web share is a
+      // draft: nothing is saved or uploaded until the person keeps it.
       prefill.images = await takeSharedFiles(params.get('files'));
+      prefill.fromLink = true;
       if (prefill.title || prefill.body_md || prefill.images.length) editing = { kind: 'text', prefill };
       return;
     }
@@ -481,7 +530,9 @@
     if (!id || editing) return;
     try {
       const n = await NoteApi.getNote(id);
-      if (n) editing = { note: n };
+      // Beside the list, it takes the pane's place the way a picked note does.
+      if (n && splitPane) openInPane({ note: n });
+      else if (n) editing = { note: n };
     } catch { /* note gone */ }
     replaceRoute(path);
   }
@@ -600,7 +651,7 @@
     if (!note) return;
     labelTarget = { ...note, labels: ids };
     try {
-      const n = await NoteApi.updateNote(note.id, { labels: ids });
+      const n = await NoteApi.updateNote(note.id, { labels: ids, labels_from: note.labels || [] });
       labelTarget = n;
       if (labelId != null && !ids.includes(labelId)) notes = notes.filter(x => x.id !== note.id);
       else replace(n);
@@ -741,6 +792,17 @@
   onMount(() => window.addEventListener('keydown', onSelectKey));
   onDestroy(() => window.removeEventListener('keydown', onSelectKey));
 
+  // A picture pasted with no note open starts a note with it, like New Note
+  // with Image (#49). An open note, Trace and text fields take their own pastes
+  // (NoteEditor.svelte onStrayPaste).
+  function onPagePaste(e) {
+    if (!canCapture || editing || pane || !pasteIsForPage(e) || !pastedImage(e.clipboardData)) return;
+    e.preventDefault();
+    newNoteWithImages([...e.clipboardData.files].filter(isImageFile));
+  }
+  onMount(() => window.addEventListener('paste', onPagePaste));
+  onDestroy(() => window.removeEventListener('paste', onPagePaste));
+
   $: allPinned = selectedNotes.length > 0 && selectedNotes.every(n => n.pinned);
   $: editableSel = selectedNotes.filter(canEdit);
   $: ownedSel = selectedNotes.filter(isOwner);
@@ -789,7 +851,7 @@
       if (want.length !== cur.length || want.some(id => !cur.includes(id))) updates.push({ n, want });
     }
     try {
-      for (const { n, want } of updates) replace(await NoteApi.updateNote(n.id, { labels: want }));
+      for (const { n, want } of updates) replace(await NoteApi.updateNote(n.id, { labels: want, labels_from: n.labels || [] }));
       refreshLabels();
     } catch (e) { showError(e.message); }
   }
@@ -848,7 +910,7 @@
       <h1 class="sr-only">{heading}</h1>
       <div class="header-search" role="search" in:fade={{ duration: 140 }}>
         <span class="material-symbols-rounded">search</span>
-        <input type="search" bind:this={searchEl} placeholder={$_('notes.search_in', { values: { view: heading } })} bind:value={query} on:input={onSearch}
+        <input type="search" dir="auto" bind:this={searchEl} placeholder={$_('notes.search_in', { values: { view: heading } })} bind:value={query} on:input={onSearch}
           on:keydown={(e) => {
             if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeSearch(); }
             else if (e.key === 'Enter') { rememberSearch(query); searchEl?.blur(); }
@@ -1020,8 +1082,8 @@
         <div class="pane">
           {#if pane}
             {#key paneKey}
-              <NoteEditor bind:this={paneRef} inline autoRecord={!!pane.voice} autoDraw={!!pane.drawing} note={pane.note || null} initialKind={pane.kind || 'text'}
-                initialLabels={pane.labels || []} prefill={pane.prefill || null} on:close={closePane} />
+              <NoteEditor bind:this={paneRef} inline autoRecord={!!pane.voice} autoDraw={!!pane.drawing} note={pane.note || null} openedAs={pane.openedAs ?? null} initialKind={pane.kind || 'text'}
+                initialLabels={pane.labels || []} prefill={pane.prefill || null} recordOnTap={!!pane.voiceWait} on:close={closePane} />
             {/key}
           {:else}
             <div class="pane-empty">
@@ -1155,8 +1217,8 @@
   <!-- Keyed per open: reopening while the last editor is still fading out
        would otherwise resume that editor with the previous note's state. -->
   {#key editing}
-    <NoteEditor bind:this={overlayRef} autoRecord={!!editing.voice} autoDraw={!!editing.drawing} note={editing.note || null} initialKind={editing.kind || 'text'} initialLabels={editing.labels || []}
-      prefill={editing.prefill || null} originId={editing.originId ?? null} on:close={closeEditor} />
+    <NoteEditor bind:this={overlayRef} autoRecord={!!editing.voice} autoDraw={!!editing.drawing} note={editing.note || null} openedAs={editing.openedAs ?? null} initialKind={editing.kind || 'text'} initialLabels={editing.labels || []}
+      prefill={editing.prefill || null} originId={editing.originId ?? null} recordOnTap={!!editing.voiceWait} on:close={closeEditor} />
   {/key}
 {/if}
 
@@ -1290,8 +1352,8 @@
   .notes-header .header-actions { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
   .notes-header .header-btn { border-radius: 12px; color: var(--text-2); display: flex; align-items: center; justify-content: center; transition: background var(--dur-fast), color var(--dur-fast); }
   .notes-header .header-btn:hover { background: color-mix(in srgb, var(--text-1) 10%, transparent); color: var(--text-1); }
-  .notes-header.banner-gradient .header-btn, .notes-header.banner-animated .header-btn { color: rgba(255, 255, 255, 0.92); }
-  .notes-header.banner-gradient .header-btn:hover, .notes-header.banner-animated .header-btn:hover { background: rgba(255, 255, 255, 0.16); color: #fff; }
+  .notes-header.banner-gradient .header-btn, .notes-header.banner-animated .header-btn { color: rgba(var(--banner-text-rgb, 255, 255, 255), 0.92); }
+  .notes-header.banner-gradient .header-btn:hover, .notes-header.banner-animated .header-btn:hover { background: rgba(255, 255, 255, 0.16); color: var(--banner-text, #fff); }
   .header-search {
     flex: 1; min-width: 0; height: 40px;
     display: flex; align-items: center; gap: 8px; padding: 0 0 0 12px;
@@ -1303,12 +1365,12 @@
   .header-search input { flex: 1; min-width: 0; background: none; border: none; outline: none; color: var(--text-1); font-size: 15px; }
   .header-search input::-webkit-search-cancel-button { display: none; }
   .notes-header.banner-gradient .header-search, .notes-header.banner-animated .header-search {
-    background: rgba(255, 255, 255, 0.16); border-color: rgba(255, 255, 255, 0.28); color: rgba(255, 255, 255, 0.85);
+    background: rgba(255, 255, 255, 0.16); border-color: rgba(255, 255, 255, 0.28); color: rgba(var(--banner-text-rgb, 255, 255, 255), 0.85);
     box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12);
   }
-  .notes-header.banner-gradient .header-search input, .notes-header.banner-animated .header-search input { color: #fff; }
-  .notes-header.banner-gradient .header-search input::placeholder, .notes-header.banner-animated .header-search input::placeholder { color: rgba(255, 255, 255, 0.72); }
-  .notes-header.banner-gradient .search-kbd, .notes-header.banner-animated .search-kbd { border-color: rgba(255, 255, 255, 0.3); color: rgba(255, 255, 255, 0.8); }
+  .notes-header.banner-gradient .header-search input, .notes-header.banner-animated .header-search input { color: var(--banner-text, #fff); }
+  .notes-header.banner-gradient .header-search input::placeholder, .notes-header.banner-animated .header-search input::placeholder { color: rgba(var(--banner-text-rgb, 255, 255, 255), 0.72); }
+  .notes-header.banner-gradient .search-kbd, .notes-header.banner-animated .search-kbd { border-color: rgba(255, 255, 255, 0.3); color: rgba(var(--banner-text-rgb, 255, 255, 255), 0.8); }
 
   .view-menu { display: flex; flex-direction: column; gap: 2px; width: 280px; max-width: 100%; }
   :global(.pop-panel.sheet) .view-menu { width: 100%; }

@@ -16,13 +16,15 @@
 import { writable } from 'svelte/store';
 import { isNative, getServerUrl, getAuthToken, apiUrl } from './platform.js';
 import {
-  dbGetPendingChanges, dbGetPendingSettingsForPush,
+  dbGetPendingChanges, dbGetPendingSettingsForPush, dbSetReadOnlyFromPull,
   dbSetServerId, dbApplyPull,
   dbGetMeta, dbSetMeta, dbMarkSettingsSynced, dbMarkTableSynced,
   dbCountUnsynced, dbInstallId, createKeyOf,
   dbDropRows, dbParentGoneOnServer, dbNewUuid, dbOrphansOfDeletedNotes, dbServerIdsMissingFromPull,
-  SYNC_PARENTS,
+  SYNC_PARENTS, dbBaseOf, dbFillServerBases, dbEditTimes,
 } from './db-native.js';
+import { rowChanges } from './field-sync.js';
+import { SYNC_FIELDS, SYNC_JSON } from '../../server/lib/sync-fields.js';
 import { localDataIsThisAccount, accountGeneration } from './local-account.js';
 
 let _syncInFlight = null;
@@ -215,7 +217,14 @@ function _deadline(signal) {
  * no longer accepted, and the user sees "Sync push failed: 401" every
  * cycle. Mirrors the same fix in NT sync.js (commit d1e8217).
  */
-async function _handleSyncAuthError() {
+async function _handleSyncAuthError(said = null) {
+  // The server says this device was signed out (a password change, Sign
+  // Out Everywhere, nutritrace#222): the sign-in page says so
+  // (lib/fresh-session.js). The unsent changes stay for the next sign-in.
+  try {
+    const body = said ? await said.clone().json() : null;
+    if (body?.session_ended) (await import('../stores/auth.js')).sessionEnded.set(true);
+  } catch { /* not JSON */ }
   console.warn('[sync] received 401 — clearing local auth so the user can re-sign-in');
   try {
     const { setAuthToken, forgetServerCookies } = await import('./platform.js');
@@ -414,22 +423,63 @@ async function pushChanges({ token = getAuthToken(), signal = null, gen = accoun
   // its own id here), so a retry, two syncs at once or a lost answer never
   // makes it twice (server/lib/create-keys.js).
   const install = await dbInstallId();
+  // Until the first full pull since this app gained Read Only, its notes'
+  // read_only isn't known here: it stays out of the push (db-native.js).
+  const readOnlyUnknown = (await dbGetMeta('read_only_unknown')) === '1';
+  // Notes an Upload queued (migrate.js), up to this id here: they go up
+  // marked history_upload, so the server sends no note.created for them
+  // (server/lib/webhooks.js isHistoryUpload). Done once every one of them
+  // has its server id.
+  let historyThrough = Number(await dbGetMeta('history_upload_through')) || 0;
 
   const tablesToSend = {};
   let total = 0;
   const { getDb } = await import('./db-native.js');
   const db = await getDb();
+  // Not while a restored backup's pull is still to say which of its notes
+  // the server no longer has (reconcile_missing): those go up as new next.
+  if (historyThrough && (await dbGetMeta('reconcile_missing')) !== '1') {
+    const left = await db.query(`SELECT COUNT(*) AS n FROM notes WHERE server_id IS NULL AND deleted_at IS NULL AND id <= ?`, [historyThrough]);
+    if (!Number(left?.values?.[0]?.n)) { await dbSetMeta('history_upload_through', null); historyThrough = 0; }
+  }
   for (const [table, rows] of Object.entries(pending)) {
     if (!Array.isArray(rows) || rows.length === 0) continue;
     const fks = SYNC_PARENTS[table] || {};
     const out = [];
+    // When each field was changed here (edit_times), for field_edits.
+    const editTimes = SYNC_FIELDS[table] ? await dbEditTimes(table).catch(() => new Map()) : new Map();
     for (const r of rows) {
       const row = { ...r, client_id: r.id, server_id: r.server_id || null };
       // Every row goes with it: also one whose server id that server no
       // longer has (it goes in as new, once).
       if (install) row.client_key = createKeyOf(install, table, r);
+      if (table === 'notes' && !row.server_id && r.id <= historyThrough) row.history_upload = true;
       delete row.id;
       delete row.sync_status;
+      // Which fields this phone changed since the copy the server has: only
+      // those count as its edit (server/lib/field-sync.js). A row with no
+      // such copy, or none on this server, goes up whole, as before.
+      delete row.server_base;
+      if (row.server_id && SYNC_FIELDS[table]) {
+        const t = editTimes.get(r.id) || {};
+        // What differs from the server's copy, and what was changed here and
+        // isn't sent yet even if it's back to the server's value.
+        const diff = rowChanges(SYNC_FIELDS[table], r, r.server_base, SYNC_JSON[table]);
+        const changed = diff && [...new Set([...diff, ...Object.keys(t).filter(f => SYNC_FIELDS[table].includes(f))])];
+        if (!diff && typeof t._rest === 'string') {
+          // No copy kept, but changed here before the update (_rest) and
+          // since: the row goes whole, each field with its own time.
+          const edits = Object.fromEntries(SYNC_FIELDS[table].filter(f => row[f] !== undefined).map(f => [f, typeof t[f] === 'string' ? t[f] : t._rest]));
+          if (Object.keys(edits).length) row.field_edits = edits;
+        }
+        if (changed) {
+          row.changed_fields = changed;
+          // Each with when it was changed here, where that's known.
+          const edits = Object.fromEntries(changed.filter(f => typeof t[f] === 'string').map(f => [f, t[f]]));
+          if (Object.keys(edits).length) row.field_edits = edits;
+        }
+      }
+      if (table === 'notes' && readOnlyUnknown) delete row.read_only;
       // Local FK ids become server ids. A parent with no server id yet is
       // pending in this same push, so its local id goes through and is
       // listed in _local_fks for the server to map.
@@ -460,7 +510,7 @@ async function pushChanges({ token = getAuthToken(), signal = null, gen = accoun
     body: JSON.stringify({ tables: tablesToSend, settings, client_now: new Date().toISOString() }),
   });
   if (!res.ok) {
-    if (res.status === 401 && live() && getAuthToken() === token) await _handleSyncAuthError();
+    if (res.status === 401 && live() && getAuthToken() === token) await _handleSyncAuthError(res);
     throw new Error(`Sync push failed: ${res.status} ${await _errBody(res)}`);
   }
   const body = await res.json();
@@ -474,13 +524,16 @@ async function pushChanges({ token = getAuthToken(), signal = null, gen = accoun
   // the push snapshot and now, updated_at moved forward and the row
   // stays pending so the next sync re-pushes the fresh value.
   const snapshotByTable = {};
+  // And each row as it went up: once marked synced, the server's copy.
+  const baseByTable = {};
   for (const [table, rows] of Object.entries(pending)) {
     if (!Array.isArray(rows)) continue;
     const m = new Map();
+    const b = new Map();
     for (const r of rows) {
-      if (r.id != null) m.set(r.id, r.updated_at);
+      if (r.id != null) { m.set(r.id, r.updated_at); b.set(r.id, dbBaseOf(table, r)); }
     }
-    if (m.size) snapshotByTable[table] = m;
+    if (m.size) { snapshotByTable[table] = m; baseByTable[table] = b; }
   }
 
   // Rows the server answered `deleted` (deleted elsewhere after this
@@ -502,12 +555,12 @@ async function pushChanges({ token = getAuthToken(), signal = null, gen = accoun
       if (r.client_id && r.server_id) {
         // Newly-created row: server assigned a server_id. Stamp it +
         // mark synced gated on updated_at.
-        await dbSetServerId(table, r.client_id, r.server_id, snap?.get(r.client_id) || null);
+        await dbSetServerId(table, r.client_id, r.server_id, snap?.get(r.client_id) || null, baseByTable[table]?.get(r.client_id) ?? null);
       } else if (r.client_id) {
         // Update of an existing server_id row: server didn't need to
         // assign anything. Still mark synced gated on updated_at.
         const updatedAt = snap?.get(r.client_id);
-        if (updatedAt) updatedRowsForBulkMark.push({ id: r.client_id, updated_at: updatedAt });
+        if (updatedAt) updatedRowsForBulkMark.push({ id: r.client_id, updated_at: updatedAt, base: baseByTable[table]?.get(r.client_id) ?? null });
       }
     }
     if (updatedRowsForBulkMark.length) {
@@ -530,7 +583,8 @@ async function pushChanges({ token = getAuthToken(), signal = null, gen = accoun
     if (!Array.isArray(body.tables?.[table])) continue; // that table failed there: next sync
     for (const r of pending[table] || []) {
       if (r.server_id && !answered.has(`${table}:${r.id}`) && live()) {
-        await db.run(`UPDATE ${table} SET server_id = NULL WHERE id = ? AND server_id = ?`, [r.id, r.server_id]);
+        await db.run(`UPDATE ${table} SET server_id = NULL${SYNC_FIELDS[table] ? ', server_base = NULL' : ''} WHERE id = ? AND server_id = ?`, [r.id, r.server_id]);
+        await db.run(`DELETE FROM edit_times WHERE tbl = ? AND row_id = ?`, [table, r.id]);
       }
     }
   }
@@ -566,21 +620,43 @@ async function pullChanges({ token = getAuthToken(), signal = null, gen = accoun
   const live = () => gen === accountGeneration();
   if (!live() || !(await localDataIsThisAccount(token))) return { pulled: 0, stopped: true };
   const since = (await dbGetMeta(LAST_PULL_KEY)) || '1970-01-01T00:00:00';
+  // A setting changed on screen from here on is newer than what this pull
+  // brings: kept as it is (stores/settings.js changedSince).
+  const startedAt = Date.now();
+  const forUser = localStorage.getItem('wl:userId');
   // keys=1: rows this phone made come back with the key they were sent
   // with, so one whose push answer was lost is matched to its row here.
-  const res = await fetch(apiUrl(`/api/sync/pull?since=${encodeURIComponent(since)}&keys=1`), {
+  // ro=1: this app knows Read Only, so notes come with read_only (older apps don't ask).
+  const res = await fetch(apiUrl(`/api/sync/pull?since=${encodeURIComponent(since)}&keys=1&ro=1`), {
     method: 'GET',
     headers: _headers(token),
     signal: _deadline(signal),
   });
   if (!res.ok) {
-    if (res.status === 401 && live() && getAuthToken() === token) await _handleSyncAuthError();
+    if (res.status === 401 && live() && getAuthToken() === token) await _handleSyncAuthError(res);
     throw new Error(`Sync pull failed: ${res.status} ${await _errBody(res)}`);
   }
   const body = await res.json();
   if (!live() || !(await localDataIsThisAccount(token))) return { pulled: 0, stopped: true };
-  const done = await dbApplyPull(body, { live });
+  const { applyServerSettings, changedSince } = await import('../stores/settings.js');
+  const keepSetting = key => changedSince(key, startedAt);
+  const settings = [];
+  const done = await dbApplyPull(body, { live, settings, keepSetting });
   if (done === false || !live()) return { pulled: 0, stopped: true };
+  // The settings it wrote into the phone's copy, into the open setting
+  // stores too: they read this device's own copy (localStorage), and a
+  // setting changed on another device showed only after a restart.
+  // Only while the same account is signed in (a sign-out clears wl:userId
+  // before the account generation moves, stores/auth.js).
+  if (settings.length && localStorage.getItem('wl:userId') === forUser) {
+    const values = {};
+    for (const { key, value, reset } of settings) {
+      if (reset) continue;
+      // Kept as the server keeps them, JSON text.
+      try { values[key] = JSON.parse(value); } catch { values[key] = value; }
+    }
+    applyServerSettings(values, { skip: keepSetting, reset: settings.filter(x => x.reset).map(x => x.key) });
+  }
   // After a backup of this account was restored, the pull went from the
   // start: rows it holds an id for that the server no longer has go up
   // again, once (their create keys), instead of staying here alone.
@@ -588,7 +664,15 @@ async function pullChanges({ token = getAuthToken(), signal = null, gen = accoun
     await dbServerIdsMissingFromPull(body);
     await dbSetMeta('reconcile_missing', null);
   }
+  // The first full pull since this app gained Read Only: every note's comes
+  // down, also onto notes waiting to go up, and pushes carry it again.
+  if (since.startsWith('1970') && (await dbGetMeta('read_only_unknown')) === '1') {
+    await dbSetReadOnlyFromPull(body);
+    await dbSetMeta('read_only_unknown', null);
+  }
   await dbSetMeta(LAST_PULL_KEY, body.now || new Date().toISOString());
+  // Rows from before server_base, a few at a time (dbFillServerBases).
+  try { await dbFillServerBases({ live }); } catch (e) { console.warn('[sync] server copies wait for the next pull:', e?.message || e); }
   let pulled = 0;
   for (const arr of Object.values(body.tables || {})) {
     if (Array.isArray(arr)) pulled += arr.length;

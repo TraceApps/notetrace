@@ -1,10 +1,13 @@
 import 'dotenv/config';
 import { rememberAdminOrigin } from './lib/public-url.js';
-// Forward-proxy support (#177). Self-installs an undici
-// EnvHttpProxyAgent as the global fetch dispatcher when
-// HTTP_PROXY / HTTPS_PROXY / NO_PROXY (or lowercase equivalents)
-// are set. No-op when unset. Must import right after dotenv/config
-// so any downstream module-init outbound fetch already sees it.
+import { corsOrigin } from './lib/cors.js';
+import { crossSiteGuard } from './lib/cross-site.js';
+import { framingHeaders, parseFrameAncestors } from './lib/frame-ancestors.js';
+// Every outbound fetch goes through undici 8, which doesn't crash
+// when a site closes the connection early (cooktrace#96), and
+// forward-proxy support (#177) when HTTP_PROXY / HTTPS_PROXY /
+// NO_PROXY (or lowercase equivalents) are set. Must import right
+// after dotenv/config so any module-init outbound fetch uses it.
 import './lib/proxy-agent.js';
 import express from 'express';
 import multer from 'multer';
@@ -15,6 +18,7 @@ import { fileURLToPath } from 'url';
 
 import proxyRoutes  from './routes/proxy.js';
 import authRoutes   from './routes/auth.js';
+import twoStepRoutes from './routes/two-step.js';
 import dataRoutes   from './routes/data.js';
 import uploadRoutes from './routes/upload.js';
 import settingsRoutes  from './routes/settings.js';
@@ -31,6 +35,7 @@ import updatesRoutes      from './routes/updates.js';
 import apiTokensRoutes    from './routes/api-tokens.js';
 import webhooksRoutes     from './routes/webhooks.js';
 import mcpRoutes          from './routes/mcp.js';
+import apiV1Routes        from './routes/api-v1.js';
 import integrationsRoutes from './routes/integrations.js';
 import linkPreviewRoutes from './routes/link-preview.js';
 import publicNoteRoutes from './routes/public-note.js';
@@ -75,6 +80,13 @@ if (BASE_URL && !BASE_URL.startsWith('/')) {
 // relative to the mount point so existing path checks keep working.
 const router = express.Router();
 
+// Only NoteTrace itself, and the addresses in FRAME_ANCESTORS, may show it
+// in a frame (lib/frame-ancestors.js), so no other site can frame it to
+// trick a click. First, so every answer has it, a refused body included.
+const FRAMING = framingHeaders(process.env.FRAME_ANCESTORS);
+for (const w of parseFrameAncestors(process.env.FRAME_ANCESTORS).warnings) console.warn(`[notetrace] FRAME_ANCESTORS: ${w}`);
+router.use((req, res, next) => { res.set(FRAMING); next(); });
+
 // Per-route JSON limits for endpoints that legitimately handle large payloads
 // (full data export/import, full-history sync push). Registered BEFORE the
 // global parser so they win — by the time the global parser runs, req.body
@@ -102,22 +114,16 @@ for (const path of ['/api/notes', '/api/auth/profile']) {
 router.use(express.json({ limit: '1mb' }));
 router.use(cookieParser());
 
-// CORS — allow cross-origin requests from the Android app + same-origin.
-// Capacitor WebView origins accepted:
-//   https://localhost              — legacy default (kept for older APKs)
-//   http://localhost               — legacy http scheme
-//   https://app.notetrace.local    — current app identity (see
-//                                    capacitor.config.ts for why)
-// Same-host origins (PWA served from this instance) always allowed.
+
+// CORS: the Android app's WebView (https://app.notetrace.local, see
+// capacitor.config.ts) and PUBLIC_URL, each compared exactly (lib/cors.js).
+// The web app calls its own address and needs none. The answer depends on
+// Origin, so caches are told.
 router.use((req, res, next) => {
-  const origin = req.headers.origin;
-  if (origin) {
-    const host = req.headers.host;
-    const isCapacitor = origin === 'https://localhost'
-      || origin === 'http://localhost'
-      || origin === 'https://app.notetrace.local';
-    const isSameHost = host && origin.includes(host);
-    if (isCapacitor || isSameHost) {
+  res.vary('Origin');
+  if (req.headers.origin) {
+    const origin = corsOrigin(req, { appOrigins: ['https://app.notetrace.local'] });
+    if (origin) {
       res.setHeader('Access-Control-Allow-Origin', origin);
       res.setHeader('Access-Control-Allow-Credentials', 'true');
       res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PUT,PATCH,DELETE,OPTIONS');
@@ -127,6 +133,18 @@ router.use((req, res, next) => {
   }
   next();
 });
+
+// A change (anything but GET, HEAD, OPTIONS) from a page on another site
+// is refused (lib/cross-site.js). The browser says where a request comes
+// from; the web app on its own address, the WebView origins above and
+// PUBLIC_URL pass, and so does anything that isn't a browser page (the
+// Android app's native code, the watch, MCP, scripts, other servers).
+// Without it, a page on any site could make the browser of someone using
+// a server with no accounts send a backup restore or an upload, and a
+// page on the same site could do it with the sign-in cookie.
+// The share target (/share-target, below) is exempt: it only turns a
+// share into a link to a new note, and the system share sheet sends it.
+router.use(crossSiteGuard({ appOrigins: ['https://app.notetrace.local'], exempt: ['/share-target'], warn: (m) => logger.warn(m) }));
 
 // Serve uploaded images BEFORE auth — images are public (needed for Android WebView
 // which can't send Authorization headers on <img src> requests)
@@ -211,6 +229,8 @@ router.get('/api/health', (req, res) => res.json(setupRequired() ? { ok: true, s
 // NutriTrace #34 part-2 fix.
 router.use('/api', (req, res, next) => {
   if (req.path.startsWith('/auth')) return next();
+  // Everyone's defaults, for the setup wizard (from nutritrace#326).
+  if (req.method === 'GET' && req.path === '/app-config/defaults') return next();
   if (!setupRequired()) return next();              // set up, or single-user mode by choice
   res.status(503).json({ error: 'Setup required', setup_required: true });
 });
@@ -221,6 +241,8 @@ router.use('/api', (req, res, next) => {
 // above (it allows anything under /auth) so OIDC can bootstrap a fresh
 // install.
 router.use('/api/auth/oidc', oidcRoutes);
+// Two-step sign-in (nutritrace#222): before authRoutes, under /api/auth like sign-in.
+router.use('/api/auth/two-step', twoStepRoutes);
 router.use('/api/auth',   authRoutes);
 // OIDC admin (provider CRUD) — gated by requireAuth + requireAdmin inside
 // the router; setup-required gate blocks it until a user exists, which is
@@ -241,6 +263,7 @@ router.use('/api/notify',       notifyRoutes);
 router.use('/api/admin/api-tokens', apiTokensRoutes);
 router.use('/api/admin/webhooks', webhooksRoutes);
 router.use('/api/mcp',          mcpRoutes);
+router.use('/api/v1',           apiV1Routes);   // public API, API token only
 router.use('/api/integrations', integrationsRoutes);
 router.use('/api/link-preview', linkPreviewRoutes);
 
@@ -369,6 +392,12 @@ app.listen(PORT, async () => {
   } catch (e) {
     logger.warn(`[claim] orphan repair skipped: ${e.message}`);
   }
+
+  // Secrets people saved in their settings before TraceApps/cooktrace#92 are stored encrypted.
+  import('./lib/secret-settings.js').then(({ sealStoredSecrets }) => {
+    const n = sealStoredSecrets(db);
+    if (n) logger.info(`[secrets] encrypted ${n} saved secret(s) in user settings`);
+  }).catch(e => logger.warn(`[secrets] not sealed: ${e.message}`));
 
   // Start the notification + sync scheduler
   import('./lib/scheduler.js').then(({ startScheduler }) => startScheduler()).catch(e => {

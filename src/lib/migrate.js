@@ -14,8 +14,9 @@
  * reload inserts them server-side. Settings go through the bulk endpoint.
  */
 
-import { CapacitorHttp } from '@capacitor/core';
+import { NativeHttp } from './native-http.js';
 import { isNative } from './platform.js';
+import { SYNC_FIELDS } from '../../server/lib/sync-fields.js';
 
 // Parents before children. Every row is re-queued with server_id NULL so
 // it inserts on the new server.
@@ -64,8 +65,14 @@ export async function uploadLocalToServer({ serverUrl, authToken, onProgress, ke
   if (authToken) headers['Authorization'] = `Bearer ${authToken}`;
 
   try {
-    const { getDb } = await import('./db-native.js');
+    const { getDb, dbMarkHistoryUpload } = await import('./db-native.js');
     const db = await getDb();
+    // Every note here is history, not something written now: the sync
+    // marks the ones that go up as new `history_upload` (sync.js
+    // pushChanges), so the server sends no note.created for them and no
+    // reminder of theirs already due again. Noted before they're queued,
+    // so no push sends them unmarked.
+    await dbMarkHistoryUpload();
     for (const t of DOMAIN_TABLES) {
       onProgress?.(t, 0, 1);
       // What goes up: everything, or (`keepIds`) only what's new or changed.
@@ -73,7 +80,7 @@ export async function uploadLocalToServer({ serverUrl, authToken, onProgress, ke
       // Back to the account the data came from (`keepIds`,
       // lib/local-account.js cameFromThisAccount): rows it already has keep
       // their ids there; only rows made since go up, as new, once.
-      if (!keepIds) await db.run(`UPDATE ${t} SET server_id = NULL, sync_status = 'pending'`, []);
+      if (!keepIds) await db.run(`UPDATE ${t} SET server_id = NULL${SYNC_FIELDS[t] ? ', server_base = NULL' : ''}, sync_status = 'pending'`, []);
       if (t in summary.success) summary.success[t] = r?.values?.[0]?.n || 0;
       onProgress?.(t, 1, 1);
     }
@@ -152,9 +159,10 @@ function _empty() {
 }
 
 async function _put(url, headers, body)  { return _request('PUT',  url, headers, body); }
-// CapacitorHttp bypasses WebView CORS for the external server origin.
+// CapacitorHttp bypasses WebView CORS for the external server origin, through
+// lib/native-http.js: plain http:// only to a confirmed local server.
 async function _request(method, url, headers, body) {
-  const res = await CapacitorHttp.request({
+  const res = await NativeHttp.request({
     method, url, headers,
     data: body || {},
   });

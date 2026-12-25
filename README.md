@@ -19,6 +19,7 @@ No accounts, no telemetry, no cloud sync unless you opt in.</p>
   <a href="https://traceapps.github.io/docs/notetrace/"><img alt="Documentation" src="https://img.shields.io/badge/docs-traceapps.github.io-8A2BE2?logo=readthedocs&logoColor=white"></a>
   <a href="https://github.com/traceapps/notetrace/pkgs/container/notetrace"><img alt="GHCR" src="https://img.shields.io/badge/ghcr.io-traceapps%2Fnotetrace-181717?logo=github&logoColor=white"></a>
   <a href="https://hub.docker.com/r/traceapps/notetrace"><img alt="Docker Hub pulls" src="https://img.shields.io/docker/pulls/traceapps/notetrace?logo=docker&logoColor=white&label=docker%20pulls&color=2496ED"></a>
+  <a href="https://hosted.weblate.org/engage/notetrace/"><img alt="Translation status" src="https://hosted.weblate.org/widget/notetrace/svg-badge.svg"></a>
 </p>
 
 <p align="center">
@@ -27,6 +28,8 @@ No accounts, no telemetry, no cloud sync unless you opt in.</p>
 </p>
 
 ---
+
+**[Try the demo](https://traceapps.github.io/notetrace/).** Runs in your browser with sample notes. Sharing, sync, Trace and server settings aren't included.
 
 **Jump to:** [What it is](#what-notetrace-is) · [Status](#status) · [Install](#install) · [Env vars](#env-vars) · [Docs](https://traceapps.github.io/docs/notetrace/)
 
@@ -69,7 +72,7 @@ It runs as a single Docker container on your own hardware, with a PWA for the br
 Stable since v1.0.0. What it does today:
 
 - **Notes and checklists.** Card grid with a pinned section and quick capture, checklists with drag to reorder, images on any note, labels with colors and icons, sixteen note colors, archive, trash with a 30-day purge, full-text search (Ctrl+K), and version history.
-- **A real editor.** Markdown underneath, with bold, italic, underline, highlight, links, headings, quotes, code, lists that indent, and checkboxes inside a text note. Select text and a small bar offers the common ones; slash commands and keyboard shortcuts cover the rest. Undo for deleted items and attachments.
+- **A real editor.** Markdown underneath, with bold, italic, underline, highlight, links, headings, quotes, code, tables, lists that indent, and checkboxes inside a text note. Select text and a small bar offers the common ones; slash commands and keyboard shortcuts cover the rest. Undo for deleted items and attachments. Make a note **Read Only** and it opens for reading, safe from a stray tap or Cut, with Edit a tap away.
 - **Templates and printing.** Save a note as a template and start new notes from it. Print a note or save it as a PDF, from the browser or the Android app.
 - **Reminders.** One-off or repeating (daily, weekly, monthly, yearly), kept at the same local time across daylight saving. Android fires them as exact alarms even with the app closed, the browser shows them while NoteTrace is open, and the server delivers them through your push service and a `reminder.fired` webhook.
 - **Sharing.** Share a note or list with other accounts on your server, with view or edit access. Pin, archive, labels, and reminders stay personal. Or make a public link: anyone with it reads the note without an account, and chat apps show a preview of it.
@@ -77,7 +80,7 @@ Stable since v1.0.0. What it does today:
 - **Links and timeline.** `[[Note title]]` links with suggestions as you type and a Linked From section on the linked note; renaming a note updates the links. Switch the grid to a timeline grouped by day.
 - **Voice notes.** Start one from Capture a thought, the + button, a home screen shortcut, or `v`. Pause while recording, with a level meter; the Android app keeps recording with the screen off, for up to 3 hours. Scrub the waveform, change the play speed, and pick up where you left off. Audio files, shared recordings, and Google Keep's voice recordings come in too (converted by the server's built-in ffmpeg when needed). Trace transcribes each one with timestamps you can tap, splitting long recordings to fit the provider.
 - **Image text.** Trace reads the text in images, so a photo of a receipt or a whiteboard turns up in search.
-- **Trace in your notes.** Tidy Up, Summarize, and Make a Checklist from the editor, and a Trace chat that can find, create, and update notes, check items off, and set reminders. The same note tools are on the MCP endpoint for external AI agents.
+- **Trace in your notes.** Tidy Up, Expand, Summarize, Make a Checklist, or your own Custom Instruction from the editor, and a Trace chat that can find, create, and update notes, check items off, and set reminders. The same note tools are on the MCP endpoint for external AI agents.
 - **Tasks and List layout.** A Tasks view of checklist items with due dates and of checklists you choose to show there, grouped by due date or list, with a daily Tasks Due notification. A List layout with grouping by label, color, or date that opens the note beside the list on wide screens.
 - **Fast with thousands of notes.** Notes draw a screenful at a time as you scroll; search, Select All, and the keyboard still cover the whole library.
 - **Offline in the browser.** The installed web app opens without a connection, shows the notes, images, and voice notes it has seen, and lets you write. Edits, new notes, ticks, colors, labels, and reminders wait in an outbox and go up when you're back, merged the same way the phone's changes are. Open tabs stay in step, and a voice note whose upload fails waits on the device and goes up later.
@@ -91,16 +94,16 @@ Stable since v1.0.0. What it does today:
 
 The foundation it shares with the other Trace apps:
 
-- **Accounts.** Multi-user with OIDC SSO (Authentik, Keycloak, Pocket ID, Authelia, and others).
+- **Accounts.** Multi-user with OIDC SSO (Authentik, Keycloak, Pocket ID, Authelia, and others) and [two-step sign-in](https://traceapps.github.io/docs/auth/two-step/) with an authenticator app.
 - **Backups.** Full-database zip, scheduled auto-backups, portable export, Android local-backup zip.
 - **Android app.** Offline local mode or server-connected differential sync.
 - **In-app updates.** Stable and Dev channels, same as the rest of the family.
 - **Trace AI.** Multi-provider assistant (Claude / OpenAI / Gemini / any OpenAI-compatible endpoint).
 - **Push notifications.** Apprise, Gotify, and ntfy.
-- **Integrations.** API tokens, webhooks, and an MCP endpoint.
+- **Integrations.** API tokens, webhooks, an MCP endpoint, and a public API that lets another app add notes and tasks with a token that can do nothing else ([Public API](https://traceapps.github.io/docs/notetrace/public-api/)).
 - **Accessibility.** Dialogs hold and return focus, switches say what they are, landmarks and headings are in place, and text meets contrast targets, checked with an automated audit.
 
-What comes next, including the Wear OS companion, is in [ROADMAP.md](ROADMAP.md).
+Planned work is in [ROADMAP.md](ROADMAP.md).
 
 ---
 
@@ -108,7 +111,7 @@ What comes next, including the Wear OS companion, is in [ROADMAP.md](ROADMAP.md)
 
 - **Web (PWA).** Any modern browser. Add to home screen for a full-screen app-like experience.
 - **Android.** Signed APK on the [Releases page](https://github.com/traceapps/notetrace/releases/latest). Local mode is fully offline; connected mode syncs to your server.
-- **Wear OS.** A watch app for Wear OS 3 and up: notes, checklists, the shopping list, and reminders, with a tile and a watch face complication. It talks to your server itself, so it works with the phone out of range, and it pairs itself when you sign in on the phone.
+- **Wear OS.** A watch app for Wear OS 3 and up: notes, checklists, the shopping list, and reminders, with a tile and a watch face complication. With a server it talks to it itself, so it works with the phone out of range; in Local mode it works through the phone. It pairs itself when you open NoteTrace on the phone.
 - **iOS.** Not currently available.
 
 ---
@@ -157,19 +160,26 @@ Open `http://localhost:3004` and a first-run wizard walks you through creating a
 | `UPLOADS_PATH` | `/data/uploads` | Uploaded images and server-side backups. |
 | `PORT` | `3004` | Port the server listens on inside the container. |
 | `BASE_URL` | - | Mount at a subpath, e.g. `/notetrace`. |
-| `PUBLIC_URL` | - | The full address people open the app at, subpath included (e.g. `https://notes.example.com`). Links in emails (password reset, invites, sharing) use it. Unset, they use an address an admin has opened the app at. |
+| `PUBLIC_URL` | - | The full address people open the app at, subpath included (e.g. `https://notes.example.com`). Links in emails (password reset, invites, sharing) use it. Unset, they use an address an admin has opened the app at. The server also takes it as the app's own address when it refuses changes sent from other sites' pages: set it if your reverse proxy passes neither the public `Host` nor `X-Forwarded-Host`; otherwise changes from a browser are refused (403, `cross_site`) over plain http, and over https from older browsers without `Sec-Fetch-Site` (such as Safari before 16.4). |
 | `LOG_LEVEL` | `info` | `error` \| `warn` \| `info` \| `debug`. |
 | `INSECURE_COOKIES` | `0` | Set `1` to send the sign-in cookie over plain HTTP too. The cookie is HTTPS-only by default, so at a plain `http://` address other than `localhost` (a LAN IP, an Unraid WebUI link) the browser drops it and signing in loops back to the sign-in page; the sign-in and setup screens say so. Use `1` only on a trusted LAN, and leave it `0` behind HTTPS. See [Plain-HTTP LAN](https://traceapps.github.io/docs/getting-started/lan-http/). |
+| `TZ` | `UTC` | The server's time zone, such as `America/New_York` (needs no tzdata). Names backups and runs a backup schedule that has no time zone of its own, `BACKUP_TIME` included. Set it in the container's environment and restart. |
 | `MAX_SESSION_HOURS` | `8760` | Session-length cap in hours. Lower for shared / kiosk machines. |
+| `RECOVERY_TOKEN` | - | Passphrase for Locked Out? on the login page: reset two-step sign-in for one account (16 characters or more), or disable user management (lockout recovery). |
+| `TWO_STEP_KEY` | a generated `two-step.key` next to the database | Key that locks two-step sign-in secrets. Leave it unset unless you keep secrets outside the data folder. See [DEPLOY.md](DEPLOY.md#two-step-sign-in). |
+| `OIDC_APP_LINK_TOKEN` | on | `off` refuses single sign-on from older Android builds that take their sign-in in the deep link. On by default. See [DEPLOY.md](DEPLOY.md#sessions). |
+| `FRAME_ANCESTORS` | - | Addresses allowed to show NoteTrace inside a frame, such as a dashboard (`https://home.example.com`; several separated by spaces or commas). By default only NoteTrace itself may. If you show NoteTrace inside a dashboard (Homarr, Organizr, Home Assistant), it shows blank after this update until you set `FRAME_ANCESTORS` to the dashboard's address, for example `FRAME_ANCESTORS=https://home.example.com`. Origins only; a path is ignored. A proxy that already sets its own frame-ancestors for the dashboard needs `FRAME_ANCESTORS` too. |
 | `UPDATE_CHECK` | - | `off` stops the server asking GitHub about new releases for good, whatever Settings, Updates says. Unset, the setting decides (off until someone turns it on). |
 | `BACKUP_UPLOAD_MAX_MB` | `512` | Upload cap for restore-from-zip. |
 | `BACKUP_SCHEDULE` | - | `off` \| `daily` \| `weekly` \| `monthly`. Locks the UI field when set. |
 | `BACKUP_TIME` | - | Auto-backup time (HH:MM, container TZ). Locks the UI field. |
 | `BACKUP_RETENTION` | - | How many auto-backups to keep. |
+| `DEFAULT_LANGUAGE` / `DEFAULT_DATE_FORMAT` / `DEFAULT_TIME_FORMAT` | each device's language and region | What everyone who hasn't chosen their own starts with. Each one set locks it in Settings > Users > Defaults for Everyone. Values as `.env.example` lists them. |
 | `SMTP_HOST` / `SMTP_PORT` / `SMTP_USER` / `SMTP_PASS` / `SMTP_FROM` / `SMTP_SECURE` | - | Password reset + invite email. Without SMTP, invites fall back to a copyable link. |
 | `AI_PROVIDER` / `AI_API_KEY` / `AI_MODEL` / `AI_BASE_URL` / `AI_ENABLED` | - | Lock Trace to a server-side provider. |
 | `AI_TRANSCRIBE_MODEL` | provider default | Speech-to-text model for voice notes when Trace is set by env (`gpt-4o-mini-transcribe` on OpenAI, `whisper-1` on OpenAI-compatible servers). |
 | `OIDC_ISSUER` / `OIDC_CLIENT_ID` / `OIDC_CLIENT_SECRET` (or numbered `OIDC_PROVIDER_N_*`) | - | OIDC SSO provider(s). Env-defined providers are read-only in the UI. |
+| `OIDC_ID_TOKEN_SIGNED_RESPONSE_ALG` (or `OIDC_PROVIDER_N_...`) | RS256 if offered | Algorithm the provider signs ID tokens with, such as `ES256` or `EdDSA`. Unset: RS256 when the provider offers it, otherwise the first one it lists, so Kanidm works without it. Set it only for a provider that lists several and signs with one that isn't RS256. |
 | `MCP_ENABLED` / `MCP_WRITE_ENABLED` / `MCP_DESTROY_ENABLED` | unset | Model Context Protocol endpoint and its write / destructive tiers. |
 | `WEBHOOKS_ENABLED` | unset | Outgoing signed webhooks. |
 | `ALLOW_PRIVATE_LINK_PREVIEWS` | unset | Show link previews for links to LAN, loopback, or Docker network addresses. |
@@ -203,6 +213,14 @@ Svelte 5 (compat mode) + Vite 7 PWA · Capacitor 8 Android · Node.js + Express 
 ## Trace family
 
 Part of the **TraceApps** family. Sister apps: [NutriTrace](https://github.com/traceapps/nutritrace) for nutrition tracking, [LiftTrace](https://github.com/traceapps/lifttrace) for weightlifting, [CookTrace](https://github.com/traceapps/cooktrace) for recipes and cooking. Docs for the family at [traceapps.github.io/docs](https://traceapps.github.io/docs/).
+
+---
+
+## Translations
+
+NoteTrace is translated with [Weblate](https://weblate.org/), a free web platform for libre translation projects. No coding required: pick your language, translate the strings, submit. Missing strings fall back to English, so a partial translation is safe to use.
+
+Start translating at [hosted.weblate.org/projects/notetrace/](https://hosted.weblate.org/projects/notetrace/). See [CONTRIBUTING.md](CONTRIBUTING.md#translations) for guidance (note-taking terms, proper nouns, tone).
 
 ---
 

@@ -54,11 +54,27 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="notetrace" android:host="callback" />
                 <data android:scheme="notetrace" android:host="oidc-callback" />
-                <!-- notetrace://new/voice, /text, /checklist: home screen shortcuts -->
-                <data android:scheme="notetrace" android:host="new" />
+                <!-- Not notetrace://new: the home screen shortcuts and the Quick
+                     Note widget open it with explicit intents, and no web page
+                     may (it can start recording a voice note). -->
             </intent-filter>
 
         </activity>
+
+        <!-- The app icon's shortcuts open this first (AppShortcutActivity.java).
+             Launchers start a shortcut with a fresh task; aimed at MainActivity,
+             that restarted the running app and reloaded its page. This one has
+             a task of its own, shows nothing, stays out of Recents and hands
+             the notetrace://new/<kind> link to MainActivity (singleTask, so the
+             running app gets it in onNewIntent). Exported so the launcher can
+             open it; it opens nothing but MainActivity. -->
+        <activity
+            android:name=".AppShortcutActivity"
+            android:exported="true"
+            android:theme="@android:style/Theme.NoDisplay"
+            android:taskAffinity=""
+            android:excludeFromRecents="true"
+            android:noHistory="true" />
 
         <!-- Home screen widgets: Quick Note (start a note, list, voice note, or drawing)
              and Notes (pinned and latest notes, from a snapshot the app sends). -->
@@ -91,6 +107,13 @@
 
         <!-- Voice notes record here, so recording keeps going with the screen off. -->
         <service android:name=".VoiceRecorderService" android:exported="false" android:foregroundServiceType="microphone" />
+
+        <!-- Keeps the app awake while the watch works through this phone in
+             Local mode (WatchAwakeService). -->
+        <service
+            android:name=".WatchAwakeService"
+            android:exported="false"
+            android:foregroundServiceType="connectedDevice" />
 
         <!-- Note reminders: exact alarms fire here; Done and Snooze buttons too. -->
         <receiver android:name=".NoteReminderReceiver" android:exported="false" />
@@ -133,6 +156,12 @@
     <!-- Voice notes keep recording with the screen off: a microphone foreground service and a wake lock. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <!-- Local mode: the app stays awake while the watch works through it
+         (WatchAwakeService). A connected-device service needs one of a few
+         permissions on Android 14+; changing network state is the one granted
+         at install. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
+    <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- Capacitor's BridgeWebChromeClient.onPermissionRequest() (in
          node_modules/@capacitor/android/...) demands BOTH of these

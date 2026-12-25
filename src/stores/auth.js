@@ -1,6 +1,7 @@
 import { writable, get as getStore } from 'svelte/store';
 import { loadServerSettings } from './settings.js';
 import { isNative, getServerUrl, getAuthToken, apiUrl as _apiUrl, forgetServerCookies } from '../lib/platform.js';
+import { deadlineSignal, isDeadlineError, noteQuiet, noteAnswered, SIGN_IN_CHECK_MS } from '../lib/request-deadline.js';
 
 function _authHeaders() {
   const h = {};
@@ -24,6 +25,19 @@ export const setupRequired = writable(false);
 // is torn down and rebuilt when the user flips on and back off. See
 // lib/cookie-check.js.
 export const signInProblem = writable(null);
+// Why the web app couldn't read who is signed in, or null: 'unreachable',
+// 'server_error' (it answered with its own error), 'proxy_sign_in' (a
+// sign-in proxy's page on the web) or 'web_page' (the same in the Android
+// app). The sign-in page says it, with Retry, instead
+// of the app opening with nobody signed in, which looked like every note
+// was gone. Whoever signs in is past it.
+export const authUnavailable = writable(null);
+/** True when the server said this device's session was signed out (a
+ *  password change, two-step sign-in changed, Sign Out Everywhere,
+ *  nutritrace#222): the sign-in page says so (lib/fresh-session.js). */
+export const sessionEnded = writable(false);
+currentUser.subscribe((u) => { if (u) sessionEnded.set(false); });
+currentUser.subscribe((u) => { if (u) authUnavailable.set(null); });
 
 // Synthetic local user for native standalone mode (no server configured).
 // full_name is overridden at load time from the localUserName setting (set
@@ -116,23 +130,47 @@ export async function loadAuthState() {
     return;
   }
 
-  // PWA: fetch from server (blocking — no cache to fall back on initially)
-  await _fetchAuthFromServer();
+  // PWA: fetch from server (blocking: no cache to fall back on initially).
+  // With an account kept here to open with, a server that doesn't answer
+  // isn't waited on long: the app opens as it does offline
+  // (request-deadline.js).
+  const kept = localStorage.getItem('note:cachedUser') || localStorage.getItem('note:cachedUserMgmt') === '0';
+  await _fetchAuthFromServer({ waitMs: kept ? SIGN_IN_CHECK_MS : 8000 });
 }
 
 /** Fetch auth state from server — used by PWA (blocking) and as background refresh for native */
-async function _fetchAuthFromServer() {
+async function _fetchAuthFromServer({ waitMs = 8000 } = {}) {
   try {
-    const [statusRes, meRes] = await Promise.all([
-      fetch(_apiUrl('/api/auth/status'), { credentials: 'include', headers: _authHeaders(), signal: AbortSignal.timeout(8000) }),
-      fetch(_apiUrl('/api/auth/me'),     { credentials: 'include', headers: _authHeaders(), signal: AbortSignal.timeout(8000) }),
-    ]);
-    const statusData = await statusRes.json();
-    const meData     = await meRes.json();
+    // The server never redirects these: on the web a redirect is a sign-in
+    // proxy's, to its own domain as often as not, which fetch would only
+    // report as a failed request. Not followed, it shows as one.
+    const ask = (path) => fetch(_apiUrl(path), {
+      credentials: 'include', headers: _authHeaders(), signal: deadlineSignal(waitMs),
+      ...(isNative ? {} : { redirect: 'manual' }),
+    }).then((res) => { noteAnswered(); return res; }, (err) => {
+      if (isDeadlineError(err)) noteQuiet();
+      throw Object.assign(err, { network: true });
+    });
+    const [statusRes, meRes] = await Promise.all([ask('/api/auth/status'), ask('/api/auth/me')]);
+    // Only the server's own answers count: a sign-in proxy's page or a
+    // gateway's error page while the server restarts is no answer.
+    const statusData = await _serverAnswer(statusRes, d => typeof d.active === 'boolean');
+    const meData     = await _serverAnswer(meRes, d => 'user' in d);
     const user       = meData.user || null;
+    // Signed out on this device since: the sign-in page says why, and the
+    // account kept for opening offline goes (its queue stays, lib/offline-api.js).
+    if (!user && meData.session_ended) {
+      sessionEnded.set(true);
+      localStorage.removeItem('note:cachedUser');
+    }
     const active     = !!statusData.active;
     userMgmtActive.set(active);
     setupRequired.set(!!statusData.setup_required);
+    authUnavailable.set(null);
+    // What the server is, for when it can't be asked: a server without
+    // accounts opens the app then, one with accounts never does.
+    if (statusData.setup_required) localStorage.removeItem('note:cachedUserMgmt');
+    else localStorage.setItem('note:cachedUserMgmt', active ? '1' : '0');
 
     // PWA single-user mode (server reachable, user mgmt off): hydrate the
     // synthetic LOCAL_USER from local settings so $currentUser is never
@@ -157,12 +195,9 @@ async function _fetchAuthFromServer() {
     if (meData.csrf) localStorage.setItem('note:csrf', meData.csrf);
     else             localStorage.removeItem('note:csrf');
     // Cache for offline fallback
-    if (user) {
-      localStorage.setItem('note:cachedUser', JSON.stringify(user));
-      localStorage.setItem('note:cachedUserMgmt', active ? '1' : '0');
-    }
+    if (user) localStorage.setItem('note:cachedUser', JSON.stringify(user));
     if (user) await loadServerSettings();
-  } catch {
+  } catch (e) {
     // Offline fallback for PWA (native uses cached auth above)
     const cached = localStorage.getItem('note:cachedUser');
     if (cached) {
@@ -174,8 +209,70 @@ async function _fetchAuthFromServer() {
         return;
       } catch {}
     }
-    userMgmtActive.set(false);
+    const kind = localStorage.getItem('note:cachedUserMgmt');
+    // A server last seen without accounts: the app, as when it answers.
+    if (kind === '0') {
+      userMgmtActive.set(false);
+      await _hydrateLocalUser({ setUserId: false });
+      return;
+    }
+    // Never heard from (a single-user browser from before this was kept,
+    // first opened offline) and simply no connection: the app, as it always
+    // opened. Nothing is remembered from that.
+    const offline = e?.network || (typeof navigator !== 'undefined' && navigator.onLine === false);
+    if (kind == null && offline && !e?.webPage) {
+      userMgmtActive.set(false);
+      currentUser.set(null);
+      return;
+    }
+    // A server with accounts, or something answering in its place: the
+    // sign-in page, saying why, never the app with nobody signed in.
+    console.warn('[auth] who is signed in is unreadable:', e?.status || e?.message);
+    userMgmtActive.set(true);
     currentUser.set(null);
+    // The same reasons, in the same words, as the sign-in page's own check.
+    const { signInProblemKey } = await import('../lib/server-signin.js');
+    authUnavailable.set(signInProblemKey(e, { native: isNative, fallback: 'unreachable' }));
+  }
+}
+
+/**
+ * A response's JSON when it's the server's own answer (`isOurs` checks its
+ * shape: an empty 200 from something in between reads as {}); throws
+ * otherwise.
+ */
+async function _serverAnswer(res, isOurs) {
+  const { responseJson, webPageError, serverErrorFor } = await import('../lib/server-signin.js');
+  if (res.type === 'opaqueredirect') throw webPageError(); // a sign-in proxy's redirect (above)
+  const data = await responseJson(res); // a web page: a sign-in proxy's (webPage), or a gateway's
+  // The server's own error (a 503 with JSON while it starts, a 429): it
+  // answered, so not "can't reach", and not something else in its place.
+  if (!res.ok) throw serverErrorFor(res.status);
+  if (!isOurs(data)) throw webPageError();
+  return data;
+}
+
+/**
+ * Signed in, and the app's pages can't read the server while the phone
+ * reaches it: a reverse proxy stripping CORS (#48). Every request fails
+ * as if offline, so say why once, instead of nothing. A refused request
+ * is a TypeError; a timeout isn't, and is offline as before.
+ */
+let _pagesBlockedSaid = false;
+async function _sayIfPagesBlocked(e) {
+  if (_pagesBlockedSaid || !(e instanceof TypeError) || !getStore(currentUser)) return;
+  try {
+    const { NativeHttp } = await import('../lib/native-http.js');
+    const { checkHealth, checkPagesCanRead } = await import('../lib/server-signin.js');
+    checkHealth(await NativeHttp.get({ url: `${getServerUrl()}/api/health` })); // the phone's own HTTP, no CORS
+    // Only a refusal the pages see again: a TypeError from anything else
+    // in the refresh isn't the proxy.
+    await checkPagesCanRead(getServerUrl());
+  } catch (e2) {
+    if (!e2?.cors || _pagesBlockedSaid) return; // the server out of reach too: offline, as before
+    _pagesBlockedSaid = true;
+    const { showToast } = await import('./toast.js');
+    showToast(e2.message, 12000, 'error');
   }
 }
 
@@ -203,6 +300,16 @@ async function _refreshAuthFromServer() {
       }
       // 401 from /me means logged-out (after a logout call, or token expired).
       // Clear local user state so needsLogin in App.svelte fires the Login route.
+      let meData = null;
+      if (meRes.ok) { try { meData = await meRes.json(); } catch {} }
+      // Signed out on this device (a password change, Sign Out Everywhere):
+      // the sign-in page, saying why. The phone's copy and its unsent
+      // changes stay for the account's next sign-in.
+      if (meData?.session_ended && !meData.user) {
+        const { endSessionHere } = await import('../lib/fresh-session.js');
+        await endSessionHere();
+        return;
+      }
       if (meRes.status === 401) {
         currentUser.set(null);
         localStorage.removeItem('wl:userId');
@@ -211,8 +318,7 @@ async function _refreshAuthFromServer() {
         await forgetServerCookies();
         return;
       }
-      if (!meRes.ok) return; // actual server error — keep cached auth
-      const meData     = await meRes.json();
+      if (!meRes.ok || !meData) return; // actual server error: keep cached auth
       const user       = meData.user || null;
       if (!user) return; // don't clear auth on native — keep cached user
       currentUser.set(user);
@@ -220,7 +326,11 @@ async function _refreshAuthFromServer() {
       localStorage.setItem('note:cachedUser', JSON.stringify(user));
       if (meData.csrf) localStorage.setItem('note:csrf', meData.csrf);
       await loadServerSettings();
-    } catch {} // server unreachable — silently keep cached auth
+    } catch (e) {
+      // Server unreachable: keep cached auth. Unless the server answers
+      // the phone and only the app's pages can't read it (#48).
+      _sayIfPagesBlocked(e);
+    }
     return;
   }
   try {
@@ -253,7 +363,7 @@ export async function handleOidcCallback() {
   params.delete('oidc_error');
   const remaining = params.toString();
   const cleanHash = remaining ? `${path}?${remaining}` : path;
-  history.replaceState(null, '', window.location.pathname + window.location.search + cleanHash);
+  history.replaceState(history.state, '', window.location.pathname + window.location.search + cleanHash);
 
   const { showSuccess, showError } = await import('./toast.js');
   const { get } = await import('svelte/store');

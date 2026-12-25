@@ -1,8 +1,14 @@
 <script>
   import { _ } from 'svelte-i18n';
   import { setNativeMode, setServerUrl, setAuthToken, forgetServerCookies, resolveAssetUrl, iconUrl, explainConnectError, healthNeedsSetup } from '../lib/platform.js';
+  import { providerLogo } from '../lib/provider-logo.js';
   import { showError, showSuccess } from '../stores/toast.js';
   import { DB } from '../lib/db.js';
+  import { NativeHttp } from '../lib/native-http.js';
+  import { serverAddressCheck, confirmPlainHttp } from '../lib/plain-http.js';
+  import { askPlainHttp } from '../stores/plainHttp.js';
+  import TwoStepChallenge from '../components/two-step/TwoStepChallenge.svelte';
+  import { checkHealth, checkPagesCanRead, discoverSignIn, passwordSignIn, ssoSignInUrl } from '../lib/server-signin.js';
 
   // State machine:
   //   'choose'      → pick local vs server
@@ -21,6 +27,8 @@
   let validatedUrl = '';        // set after successful step-1 validation
   let providers = [];            // OIDC providers array from /api/auth/status
   let passwordLoginEnabled = true;
+  let optionsError = '';         // why the sign-in options couldn't be read (shown with Retry)
+  let corsProblem = '';          // the app's pages can't read this server (#48), shown under the address
   let username = '';
   let password = '';
   let showPw = false;
@@ -43,42 +51,59 @@
   }
 
   // Step 1 → step 2: validate server reachability + discover which auth
-  // methods the server supports. Uses CapacitorHttp to bypass WebView CORS.
+  // methods the server supports. Uses CapacitorHttp to bypass WebView CORS,
+  // through lib/native-http.js.
   async function validateAndNext() {
     if (!serverUrl.trim()) { showError($_('native_setup_ct.toast.enter_url')); return; }
     const url = serverUrl.trim().replace(/\/$/, '');
+    // Plain http:// (from TraceApps/nutritrace#194): refused unless the server
+    // is on your own network, and then only after the warning. Nothing is
+    // sent before this.
+    const plain = serverAddressCheck(url);
+    if (plain === 'invalid') { showError($_('plain_http.invalid_address')); return; }
+    if (plain === 'refuse') { await askPlainHttp(url, { kind: 'refuse' }); return; }
+    if (plain === 'ask') {
+      if (!(await askPlainHttp(url))) return;
+      confirmPlainHttp(url);
+    }
     connecting = true;
+    corsProblem = '';
     try {
-      const { CapacitorHttp } = await import('@capacitor/core');
-      const healthRes = await CapacitorHttp.get({ url: `${url}/api/health` });
+      const healthRes = await NativeHttp.get({ url: `${url}/api/health` });
       if (healthNeedsSetup(healthRes)) { showError($_('native_setup_ct.toast.server_needs_setup')); return; }
-      if (healthRes.status < 200 || healthRes.status >= 300) {
-        throw new Error('Server not reachable');
-      }
-      // Discover auth methods. /api/auth/status returns { oidc: { providers, enable_email_password_login } }.
-      // If the endpoint fails or returns nothing OIDC-shaped, fall back to
-      // password-only rendering (safe default; matches pre-fix behaviour).
-      let discoveredProviders = [];
-      let discoveredPasswordEnabled = true;
-      try {
-        const statusRes = await CapacitorHttp.get({ url: `${url}/api/auth/status` });
-        if (statusRes.status >= 200 && statusRes.status < 300) {
-          const data = typeof statusRes.data === 'string' ? JSON.parse(statusRes.data) : statusRes.data;
-          if (data?.oidc) {
-            discoveredProviders = Array.isArray(data.oidc.providers) ? data.oidc.providers : [];
-            discoveredPasswordEnabled = data.oidc.enable_email_password_login !== false;
-          }
-        }
-      } catch { /* leave defaults — safe fallback */ }
+      checkHealth(healthRes); // a sign-in proxy's web page isn't the server (#36)
+      // The app's pages read the server too, after sign-in: a proxy that
+      // strips CORS is said here, before anyone signs in (#48).
+      await checkPagesCanRead(url);
       validatedUrl = url;
-      providers = discoveredProviders;
-      passwordLoginEnabled = discoveredPasswordEnabled;
+      await loadSignInOptions();
       step = 'server-auth';
     } catch (e) {
-      showError(explainConnectError(e, url));
+      if (e?.cors) corsProblem = e.message;
+      else showError(explainConnectError(e, url, $_));
     } finally {
       connecting = false;
     }
+  }
+
+  // Which ways the server offers to sign in (/api/auth/status). When they
+  // can't be read, the sign-in step says so with Retry, and keeps the
+  // password form: the server may well take one (#36).
+  async function loadSignInOptions() {
+    try {
+      ({ providers, passwordLoginEnabled } = await discoverSignIn(validatedUrl));
+      optionsError = '';
+    } catch (e) {
+      providers = [];
+      passwordLoginEnabled = true;
+      console.warn('[setup] sign-in options:', e?.status || e?.message);
+      optionsError = e?.webPage ? e.message : $_('server_signin.options_failed');
+    }
+  }
+
+  async function retrySignInOptions() {
+    connecting = true;
+    try { await loadSignInOptions(); } finally { connecting = false; }
   }
 
   // Step 2 (password branch): traditional username+password sign-in. Unchanged
@@ -88,27 +113,34 @@
     if (!username.trim() || !password.trim()) { showError($_('native_setup_ct.toast.enter_credentials')); return; }
     connecting = true;
     try {
-      const { CapacitorHttp } = await import('@capacitor/core');
-      const loginRes = await CapacitorHttp.post({
-        url: `${validatedUrl}/api/auth/login`,
-        headers: { 'Content-Type': 'application/json' },
-        data: { username: username.trim(), password },
-      });
-      const loginData = typeof loginRes.data === 'string' ? JSON.parse(loginRes.data) : loginRes.data;
-      if (loginRes.status < 200 || loginRes.status >= 300) throw new Error(loginData.error || 'Login failed');
-
-      setServerUrl(validatedUrl);
-      setAuthToken(loginData.token);
-      await forgetServerCookies(validatedUrl);
-      setNativeMode('server');
-      DB.setSetting('setupComplete', true);
-      showSuccess($_('native_setup_ct.toast.connected_to_server'));
-      window.location.reload();
+      const loginData = await passwordSignIn(validatedUrl, username.trim(), password);
+      await passwordSignedIn(loginData);
     } catch (e) {
-      showError(explainConnectError(e, validatedUrl));
+      // Two-step sign-in (nutritrace#222): the code, or its setup, comes next.
+      if (e?.twoStep) { challenge = e.twoStep; return; }
+      showError(explainConnectError(e, validatedUrl, $_));
     } finally {
       connecting = false;
     }
+  }
+
+  // The password (and the code, when asked) was right: connected.
+  async function passwordSignedIn(loginData) {
+    setServerUrl(validatedUrl);
+    setAuthToken(loginData.token);
+    await forgetServerCookies(validatedUrl);
+    setNativeMode('server');
+    DB.setSetting('setupComplete', true);
+    showSuccess($_('native_setup_ct.toast.connected_to_server'));
+    window.location.reload();
+  }
+
+  // Two-step sign-in's second step, while it's open.
+  let challenge = null;
+  function twoStepRestart(e) {
+    challenge = null;
+    password = '';
+    if (e.detail?.message) showError(e.detail.message);
   }
 
   // Step 2 (OIDC branch): opens the Authentik/Keycloak/etc. sign-in flow in
@@ -120,32 +152,35 @@
   // token" state and next launch lands on Login.svelte which correctly
   // renders the OIDC button now that getServerUrl() is populated.
   async function loginWithOidc(providerId) {
-    await forgetServerCookies(validatedUrl);
-    setServerUrl(validatedUrl);
-    setNativeMode('server');
-    DB.setSetting('setupComplete', true);
+    // One sign-in at a time: a second tap would open another browser and
+    // replace the code's secret, so the first one's hand-off would fail.
+    if (connecting) return;
+    connecting = true;
     try {
-      const ret = encodeURIComponent('#/');
+      await forgetServerCookies(validatedUrl);
+      setServerUrl(validatedUrl);
+      setNativeMode('server');
+      DB.setSetting('setupComplete', true);
       const { Browser } = await import('@capacitor/browser');
-      const { appChallengeParam } = await import('../lib/oidc-app-handoff.js');
-      await Browser.open({
-        url: `${validatedUrl}/api/auth/oidc/login/${providerId}?mobile=1&return=${ret}${await appChallengeParam()}`,
-        presentationStyle: 'popover',
-      });
+      await Browser.open({ url: await ssoSignInUrl(validatedUrl, providerId), presentationStyle: 'popover' });
       // Deep-link callback (notetrace://oidc-callback?token=…) handled by
       // App.svelte's appUrlOpen listener — it sets the token, calls
       // loadAuthState, redirects to '#/', and the main app renders.
     } catch (e) {
       showError($_('native_setup_ct.toast.cant_open_signin'));
+    } finally {
+      connecting = false;
     }
   }
 
   function backToChoose() {
     step = 'choose';
+    corsProblem = '';
     serverUrl = '';
     validatedUrl = '';
     providers = [];
     passwordLoginEnabled = true;
+    optionsError = '';
     username = '';
     password = '';
   }
@@ -155,6 +190,7 @@
     validatedUrl = '';
     providers = [];
     passwordLoginEnabled = true;
+    optionsError = '';
     username = '';
     password = '';
   }
@@ -199,6 +235,7 @@
             type="url"
             placeholder="https://notetrace.example.com"
             bind:value={serverUrl}
+            on:input={() => corsProblem = ''}
             autocapitalize="off"
             autocorrect="off"
           />
@@ -207,6 +244,13 @@
             will be shown based on what your server supports.
           </p>
         </div>
+
+        {#if corsProblem}
+          <div class="no-auth-warning" role="alert">
+            <span class="material-symbols-rounded">warning</span>
+            <div>{corsProblem}</div>
+          </div>
+        {/if}
 
         <div class="setup-form-actions">
           <button class="btn btn-ghost" on:click={backToChoose} disabled={connecting}>
@@ -218,12 +262,30 @@
         </div>
       </div>
 
+    {:else if step === 'server-auth' && challenge}
+      <div class="setup-form">
+        <TwoStepChallenge {challenge} serverUrl={validatedUrl} account={username.trim()}
+          on:done={(e) => passwordSignedIn(e.detail)} on:restart={twoStepRestart} />
+      </div>
+
     {:else if step === 'server-auth'}
       <div class="setup-form">
         <p class="server-line">
           <span class="material-symbols-rounded server-icon">cloud_done</span>
           <span class="server-url">{validatedUrl}</span>
         </p>
+
+        <!-- The sign-in options couldn't be read: said, with Retry, instead
+             of quietly showing a password form that may not be the way in (#36). -->
+        {#if optionsError}
+          <div class="no-auth-warning" role="alert">
+            <span class="material-symbols-rounded">warning</span>
+            <div class="options-error">
+              <div>{optionsError}</div>
+              <button class="btn btn-secondary options-retry" on:click={retrySignInOptions} disabled={connecting}>{$_('server_signin.retry')}</button>
+            </div>
+          </div>
+        {/if}
 
         <!-- OIDC providers first — for OIDC-only servers this is the only
              option; for mixed servers it's the recommended flow anyway. -->
@@ -239,7 +301,7 @@
                      providers) or the image fails to load. Same pattern
                      Login.svelte uses for consistency. -->
                 {#if p.logo_url}
-                  <img src={resolveAssetUrl(p.logo_url)} alt="" class="oidc-logo" on:error={e => e.target.style.display='none'} />
+                  <img src={providerLogo(validatedUrl, p.logo_url)} alt="" class="oidc-logo" on:error={e => e.target.style.display='none'} />
                 {:else}
                   <span class="material-symbols-rounded" style="font-size:20px">login</span>
                 {/if}
@@ -477,6 +539,8 @@
     line-height: 1.5;
     color: var(--text-2);
   }
+  .options-error { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
+  .options-retry { height: 32px; padding: 0 14px; font-size: 13px; }
   .no-auth-warning .material-symbols-rounded {
     font-size: 20px;
     color: #f59e0b;

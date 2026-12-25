@@ -3,7 +3,8 @@ import { requireAuth, userMgmtActive } from '../middleware/auth.js';
 import { wrap } from '../logger.js';
 import { getAiConfig } from '../ai.js';
 import { makeRateLimiter } from '../middleware/rate-limit.js';
-import { getOpenAIChatParams } from '../lib/openai-chat-params.js';
+import { getOpenAIChatParams, openAIBase } from '../lib/openai-chat-params.js';
+import { REPLY_MAX_TOKENS, sendForReply, stoppedShort, stoppedShortError, contentText } from '../lib/trace-reply.js';
 import { createToolSupportMemory, sendWithToolFallback } from '../lib/tool-support.js';
 import db from '../db.js';
 import multer from 'multer';
@@ -13,6 +14,9 @@ import os from 'node:os';
 
 const router = Router();
 const aiChatLimit = makeRateLimiter({ max: 30, windowMs: 60_000, label: 'ai' });
+// The relay carries every round of one answer, and one answer can take up to
+// 13 (12 rounds of tools and the last): the same answers a minute as before.
+const aiRelayLimit = makeRateLimiter({ max: 60, windowMs: 60_000, label: 'ai-relay' });
 
 const uid = req => userMgmtActive() ? req.user.id : null;
 const MAX_HISTORY = 200; // rows kept per user
@@ -69,6 +73,8 @@ const AI_MODEL_RENAMES = {
   'gemini-3.1-pro': 'gemini-3.1-pro-preview',
   'gemini-3-pro-preview': 'gemini-3.1-pro-preview',
   'gpt-5.6': 'gpt-5.6-sol',
+  'gpt-4o': 'gpt-6-luna',
+  'gpt-4o-mini': 'gpt-6-luna',
 };
 const renamedModel = (model) => AI_MODEL_RENAMES[model] || model;
 
@@ -138,7 +144,7 @@ function _serverCfg() {
     provider,
     apiKey: cfg.ai_api_key,
     model: modelFor(provider, cfg.ai_model || AI_DEFAULT_MODELS[provider] || ''),
-    baseUrl: cfg.ai_base_url,
+    baseUrl: openAIBase(cfg.ai_base_url),
     transcribeModel: process.env.AI_TRANSCRIBE_MODEL || '',
   };
 }
@@ -181,7 +187,8 @@ const RELAY_FIELDS = {
   openai: ['messages', 'tools', 'tool_choice', 'max_tokens', 'max_completion_tokens', 'reasoning_effort', 'temperature'],
   gemini: ['systemInstruction', 'contents', 'tools', 'toolConfig', 'generationConfig'],
 };
-const RELAY_MAX_TOKENS = 8192;
+// As long as the app asks for (lib/trace-reply.js).
+const RELAY_MAX_TOKENS = REPLY_MAX_TOKENS;
 
 export function relayRequest(cfg, body) {
   const kind = cfg.provider === 'claude' ? 'claude' : cfg.provider === 'gemini' ? 'gemini' : 'openai';
@@ -211,7 +218,25 @@ export function relayRequest(cfg, body) {
 // (TraceApps/nutritrace#259).
 const relayToolSupport = createToolSupportMemory();
 
-router.post('/relay', requireAuth, aiChatLimit, wrap(async (req, res) => {
+/**
+ * A signal that fires when the app stops waiting for this answer (Cancel in
+ * Ask Trace, a closed page), so the request to the provider is closed too
+ * (TraceApps/notetrace#35); with `ms`, also after that long. Made before
+ * anything else in the handler, so an app that leaves early is caught.
+ */
+export function _whileWaited(res, ms) {
+  const gone = new AbortController();
+  res.on('close', () => { if (!res.writableFinished) gone.abort(); });
+  if (!ms) return gone.signal;
+  const late = AbortSignal.timeout(ms);
+  if (typeof AbortSignal.any === 'function') return AbortSignal.any([gone.signal, late]);
+  late.addEventListener('abort', () => gone.abort(late.reason), { once: true });
+  return gone.signal;
+}
+const _gone = (res) => res.destroyed || res.writableFinished;
+
+router.post('/relay', requireAuth, aiRelayLimit, wrap(async (req, res) => {
+  const signal = _whileWaited(res, 300_000);
   const body = req.body?.body;
   if (!body || typeof body !== 'object' || Array.isArray(body)) return res.status(400).json({ error: { message: 'body object required' } });
   const cfg = _serverCfg();
@@ -220,7 +245,7 @@ router.post('/relay', requireAuth, aiChatLimit, wrap(async (req, res) => {
   if (local && (!cfg.baseUrl || !cfg.model)) return res.status(503).json({ error: { message: 'AI_PROVIDER=oai-compat requires AI_BASE_URL and AI_MODEL in environment.' } });
   const r = relayRequest(cfg, body);
   const send = async (b) => {
-    const upstream = await fetch(r.url, { method: 'POST', headers: r.headers, body: JSON.stringify(b), signal: AbortSignal.timeout(120_000) });
+    const upstream = await fetch(r.url, { method: 'POST', headers: r.headers, body: JSON.stringify(b), signal });
     const data = await upstream.json().catch(() => ({ error: { message: `AI provider error ${upstream.status}` } }));
     return { ok: upstream.ok, status: upstream.status, data };
   };
@@ -234,6 +259,7 @@ router.post('/relay', requireAuth, aiChatLimit, wrap(async (req, res) => {
       ? await sendWithToolFallback(r.body, send, { memory: relayToolSupport, baseUrl: r.url, model: r.body.model })
       : await send(r.body);
   } catch (e) {
+    if (_gone(res)) return; // the app stopped waiting: nobody to answer
     return res.status(502).json({ error: { message: e?.name === 'TimeoutError' ? 'The AI provider didn\'t answer in time.' : 'Couldn\'t reach the AI provider.' } });
   }
   if (out.toolsDropped && out.data && typeof out.data === 'object' && !Array.isArray(out.data)) {
@@ -241,6 +267,12 @@ router.post('/relay', requireAuth, aiChatLimit, wrap(async (req, res) => {
     // The refusal named another model than the one asked for (a gateway
     // that routes one name to many models).
     if (out.toolsRouted) out.data.trace_tools_routed = true;
+  }
+  // The provider refusing the server's key isn't the person signed out: a
+  // 401 or 403 from it is sent on as 502, with the provider's words.
+  if (out.status === 401 || out.status === 403) {
+    const said = out.data?.error?.message || (typeof out.data?.error === 'string' ? out.data.error : '');
+    return res.status(502).json({ error: { message: `The AI provider refused the server's key${said ? `: ${said}` : '.'} Check AI_API_KEY.` } });
   }
   res.status(out.status).json(out.data);
 }));
@@ -256,6 +288,7 @@ router.post('/read-image', requireAuth, aiChatLimit, wrap(async (req, res) => {
 }));
 
 router.post('/chat', requireAuth, aiChatLimit, wrap(async (req, res) => {
+  const signal = _whileWaited(res);
   const { messages: rawMessages, systemPrompt } = req.body;
   if (!Array.isArray(rawMessages)) return res.status(400).json({ error: 'messages array required' });
   const messages = rawMessages.map(_normaliseImagePartsToOpenAI);
@@ -271,7 +304,7 @@ router.post('/chat', requireAuth, aiChatLimit, wrap(async (req, res) => {
   const provider = cfg.ai_provider || 'claude';
   const model    = modelFor(provider, cfg.ai_model || AI_DEFAULT_MODELS[provider] || '');
   const apiKey   = cfg.ai_api_key;
-  const baseUrl  = cfg.ai_base_url;
+  const baseUrl  = openAIBase(cfg.ai_base_url);
 
   // API key required for cloud providers; oai-compat local endpoints
   // (Ollama, LM Studio, etc.) often don't need one — mirror callAI().
@@ -284,12 +317,20 @@ router.post('/chat', requireAuth, aiChatLimit, wrap(async (req, res) => {
   }
 
   let text;
-  switch (provider) {
-    case 'claude':     text = await _callClaude(apiKey, model, messages, systemPrompt); break;
-    case 'openai':     text = await _callOpenAI(apiKey, model, messages, systemPrompt, 'https://api.openai.com'); break;
-    case 'gemini':     text = await _callGemini(apiKey, model, messages, systemPrompt); break;
-    case 'oai-compat': text = await _callOpenAI(apiKey || 'no-key', model, messages, systemPrompt, baseUrl.replace(/\/+$/, '')); break;
-    default: return res.status(400).json({ error: `Unknown provider: ${provider}` });
+  try {
+    switch (provider) {
+      case 'claude':     text = await _callClaude(apiKey, model, messages, systemPrompt, signal); break;
+      case 'openai':     text = await _callOpenAI(apiKey, model, messages, systemPrompt, 'https://api.openai.com', signal); break;
+      case 'gemini':     text = await _callGemini(apiKey, model, messages, systemPrompt, signal); break;
+      case 'oai-compat': text = await _callOpenAI(apiKey || 'no-key', model, messages, systemPrompt, baseUrl.replace(/\/+$/, ''), signal); break;
+      default: return res.status(400).json({ error: `Unknown provider: ${provider}` });
+    }
+  } catch (e) {
+    if (_gone(res)) return; // the app stopped waiting: nobody to answer
+    // A reply that stopped short: said, with a code the app says in its
+    // language (422, not 5xx: a proxy may put its own page in place of those).
+    if (/^trace_stopped_/.test(e?.code || '')) return res.status(422).json({ error: e.message, code: e.code });
+    throw e;
   }
   res.json({ text });
 }));
@@ -300,61 +341,84 @@ export const _models = { AI_DEFAULT_MODELS, AI_MODEL_RENAMES, GEMINI_RETIRED, ge
 
 // ── Provider implementations (server-side) ────────────────────────────────────
 
-async function _callClaude(apiKey, model, messages, systemPrompt) {
-  const res = await fetch('https://api.anthropic.com/v1/messages', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'x-api-key': apiKey,
-      'anthropic-version': '2023-06-01',
-    },
-    body: JSON.stringify({
-      model,
-      max_tokens: 1024,
-      system: systemPrompt,
-      messages,
-    }),
+async function _callClaude(apiKey, model, messages, systemPrompt, signal) {
+  // The app's limit (it was 1,024 here, which cut a long rewrite off); a
+  // model that can't write that many is asked again as before (lib/trace-reply.js).
+  const body = { model, max_tokens: REPLY_MAX_TOKENS, system: systemPrompt, messages };
+  // An empty reply is asked for once more (lib/trace-reply.js).
+  const { ok, status, data } = await sendForReply('claude', body, async (b) => {
+    const res = await fetch('https://api.anthropic.com/v1/messages', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-api-key': apiKey,
+        'anthropic-version': '2023-06-01',
+      },
+      body: JSON.stringify(b),
+      signal,
+    });
+    return { ok: res.ok, status: res.status, data: await res.json().catch(() => ({})) };
   });
-  const data = await res.json();
-  if (!res.ok) throw new Error(data.error?.message || `Claude API error ${res.status}`);
-  return data.content[0].text;
+  if (!ok) throw new Error(data.error?.message || `Claude API error ${status}`);
+  const short = stoppedShort('claude', data);
+  if (short) throw stoppedShortError(short);
+  // The text only: newer models think first, and that's a block of its own.
+  return data.content.filter(b => b.type === 'text').map(b => b.text).join('\n');
 }
 
-async function _callOpenAI(apiKey, model, messages, systemPrompt, baseUrl = 'https://api.openai.com') {
-  const res = await fetch(`${baseUrl}/v1/chat/completions`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'Accept': 'application/json',
-      'Authorization': `Bearer ${apiKey}`,
-    },
-    body: JSON.stringify({
-      model,
-      messages: [{ role: 'system', content: systemPrompt }, ...messages],
-      ...getOpenAIChatParams({ baseUrl, model, hasTools: false, maxTokens: 1024 }),
-    }),
+// The app's limit (it was 1,024 here, which cut a long rewrite off); a
+// server or model that won't take that many is asked again as before
+// (lib/trace-reply.js).
+async function _callOpenAI(apiKey, model, messages, systemPrompt, baseUrl = 'https://api.openai.com', signal) {
+  const body = {
+    model,
+    messages: [{ role: 'system', content: systemPrompt }, ...messages],
+    ...getOpenAIChatParams({ baseUrl, model, hasTools: false, maxTokens: REPLY_MAX_TOKENS }),
+  };
+  // An empty reply is asked for once more (lib/trace-reply.js).
+  const { ok, status, data } = await sendForReply('openai', body, async (b) => {
+    const res = await fetch(`${baseUrl}/v1/chat/completions`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Accept': 'application/json',
+        'Authorization': `Bearer ${apiKey}`,
+      },
+      body: JSON.stringify(b),
+      signal,
+    });
+    return { ok: res.ok, status: res.status, data: await res.json().catch(() => ({})) };
   });
-  const data = await res.json();
-  if (!res.ok) throw new Error(data.error?.message || `OpenAI API error ${res.status}`);
-  return data.choices[0].message.content;
+  if (!ok) throw new Error(data.error?.message || data.message || `OpenAI API error ${status}`);
+  const short = stoppedShort('openai', data);
+  if (short) throw stoppedShortError(short);
+  return contentText(data.choices[0].message.content);
 }
 
-async function _callGemini(apiKey, model, messages, systemPrompt) {
+async function _callGemini(apiKey, model, messages, systemPrompt, signal) {
   const m = geminiModelFor(model);
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent?key=${apiKey}`;
   const contents = messages.map(msg => ({
     role: msg.role === 'assistant' ? 'model' : 'user',
     parts: [{ text: msg.content }],
   }));
-  const res = await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      systemInstruction: { parts: [{ text: systemPrompt }] },
-      contents,
-    }),
+  const body = {
+    systemInstruction: { parts: [{ text: systemPrompt }] },
+    contents,
+  };
+  // An empty reply is asked for once more (lib/trace-reply.js).
+  const sent = await sendForReply('gemini', body, async (b) => {
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(b),
+      signal,
+    });
+    return { ok: res.ok, status: res.status, data: await res.json() };
   });
-  const data = await res.json();
-  if (!res.ok) throw new Error(data.error?.message || `Gemini API error ${res.status}`);
+  const data = sent.data;
+  if (!sent.ok) throw new Error(data.error?.message || `Gemini API error ${sent.status}`);
+  const short = stoppedShort('gemini', data);
+  if (short) throw stoppedShortError(short);
   return data.candidates[0].content.parts[0].text;
 }

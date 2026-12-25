@@ -151,7 +151,8 @@ test('the push sends only what changed, stamped when it changed', () => {
   const { tables } = buildPush(ops, baseMap, applyOps(base, ops));
 
   const n1 = tables.notes.find(r => r.server_id === 1);
-  assert.deepEqual(Object.keys(n1).sort(), ['client_id', 'pinned', 'server_id', 'updated_at']);
+  assert.deepEqual(Object.keys(n1).sort(), ['client_id', 'field_edits', 'pinned', 'server_id', 'updated_at']);
+  assert.deepEqual(n1.field_edits, { pinned: stamp(T0) }, 'each field with when it changed');
   assert.equal(n1.updated_at, stamp(T0 + 4000));
   const n2 = tables.notes.find(r => r.server_id === 2);
   assert.ok(n2.trashed_at);
@@ -201,4 +202,16 @@ test('a picture attached with no connection belongs to the note at once', () => 
 test('a note made offline with no picture still carries an empty list', () => {
   const note = applyOps([], [{ type: 'create', id: -6, at: 1, note: { title: 'Plain', kind: 'text' } }]).get(-6);
   assert.deepEqual(note.attachments, []);
+});
+
+test('a label change queued offline from an older list changes only what it put on or took off', () => {
+  const base = [{ id: 7, title: 'L', kind: 'text', labels: [1, 2], items: [], attachments: [] }];
+  // The editor showed [1] (2 came later) and put on 3, took off 1.
+  const ops = [{ type: 'update', id: 7, patch: { labels: [3], labels_from: [1] }, at: Date.parse('2026-10-01T10:00:00Z') }];
+  const final = applyOps(base, ops);
+  assert.deepEqual([...final.get(7).labels].sort(), [2, 3]);
+  const push = buildPush(ops, new Map(base.map(n => [n.id, n])), final).tables.note_labels;
+  assert.deepEqual(push.map(r => [r.label_id, r.deleted_at ? 'off' : 'on']).sort(), [[1, 'off'], [3, 'on']]);
+  // Queued by an app from before: the whole set, as then.
+  assert.deepEqual(applyOps(base, [{ type: 'update', id: 7, patch: { labels: [3] }, at: 1 }]).get(7).labels, [3]);
 });

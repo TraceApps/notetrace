@@ -18,6 +18,7 @@ import { logger } from '../logger.js';
 import { dueOccurrence, toUtcString, LATE_WINDOW_MS } from './reminders.js';
 import { pushNotify } from './push-notify.js';
 import { dispatchWebhookEvent } from './webhooks.js';
+import { readSettingRaw } from './secret-settings.js';
 
 export { LATE_WINDOW_MS };
 const KIND = 'note_reminder';
@@ -25,7 +26,7 @@ const KIND = 'note_reminder';
 function _setting(userId, key) {
   const r = db.prepare(`SELECT value FROM user_settings WHERE user_id IS ? AND key = ?`).get(userId ?? null, key);
   if (!r) return null;
-  try { return JSON.parse(r.value); } catch { return r.value; }
+  return readSettingRaw(key, r.value);
 }
 
 /** Plain-text preview for the push body. */
@@ -38,6 +39,9 @@ export function reminderMessage(note, items) {
     .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
     .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
     .replace(/^\s{0,3}(#{1,6}|>|[-*+]\s+\[[ xX]\]|[-*+]|\d+[.)])\s+/gm, '')
+    // A table reads row by row, its cells apart; the line under its header goes.
+    .replace(/^[ \t]*\|?([ \t]*:?-+:?[ \t]*\|)+([ \t]*:?-+:?[ \t]*)?$/gm, '')
+    .replace(/^[ \t]*\|(.*)\|[ \t]*$/gm, (_, row) => row.replace(/\\\|/g, '\u0000').split('|').map(c => c.replace(/\u0000/g, '|').replace(/<br\s*\/?>/gi, ' ').trim()).filter(Boolean).join(' \u00b7 '))
     .replace(/(\*\*|__|~~|`|\*|_)/g, '')
     .replace(/\n{2,}/g, '\n')
     .trim()
@@ -57,6 +61,20 @@ function _claim(userId, noteId, occKey) {
   } catch {
     return false; // another tick claimed it first
   }
+}
+
+/**
+ * A note the Android app's Upload brings (routes/sync.js): the occurrence of
+ * its reminder already due, if any, is claimed as sent, so the next check
+ * doesn't send it again. The phone showed it when it came due; later
+ * occurrences come as usual.
+ */
+export function skipDueReminder(noteId, now = new Date()) {
+  const note = db.prepare(
+    `SELECT id, user_id, reminder_at, reminder_rrule, reminder_tz FROM notes WHERE id = ? AND reminder_at IS NOT NULL`
+  ).get(noteId);
+  const occ = note && dueOccurrence(note, now);
+  if (occ) _claim(note.user_id, note.id, toUtcString(occ));
 }
 
 export async function deliverDueReminders(now = new Date()) {
