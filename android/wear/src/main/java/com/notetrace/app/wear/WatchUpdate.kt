@@ -189,8 +189,8 @@ object WatchUpdate {
         val body = http.newCall(req).execute().use { res ->
             if (res.code == 404) return null
             if (!res.isSuccessful) throw IOException("release lookup " + res.code)
-            res.body?.string()
-        } ?: return null
+            res.body.string()
+        }
         val assets = JSONObject(body).optJSONArray("assets") ?: return null
         for (i in 0 until assets.length()) {
             val a = assets.optJSONObject(i) ?: continue
@@ -216,8 +216,7 @@ object WatchUpdate {
         val req = Request.Builder().url(asset.url).header("User-Agent", "TraceApps-NoteTrace-Wear/" + BuildConfig.RELEASE).build()
         http.newCall(req).execute().use { res ->
             if (!res.isSuccessful) throw IOException("download " + res.code)
-            val src = res.body ?: throw IOException("empty download")
-            part.outputStream().use { out -> src.byteStream().use { it.copyTo(out) } }
+            part.outputStream().use { out -> res.body.byteStream().use { it.copyTo(out) } }
         }
         if (!whole(part, asset)) {
             part.delete()

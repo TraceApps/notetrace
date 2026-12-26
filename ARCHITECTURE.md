@@ -9,7 +9,7 @@ house conventions that aren't obvious from reading the source.
 - **Frontend:** Svelte 5 (compat mode), Vite 8,
   svelte-spa-router v5 (hash routing)
 - **Server:** Node + Express 5, better-sqlite3
-- **Mobile:** PWA + Capacitor 8 (Android)
+- **Mobile:** PWA + Capacitor 9 (Android)
 - **Deploy:** `docker compose up -d`, container listens on 3004, the
   sample compose maps host port 3004
 

@@ -57,7 +57,7 @@ public class NoteRemindersPlugin extends Plugin {
     @PluginMethod
     public void configure(PluginCall call) {
         android.content.SharedPreferences.Editor e = NoteReminderScheduler.prefs(getContext()).edit();
-        if (call.hasOption("enabled")) e.putBoolean("enabled", Boolean.TRUE.equals(call.getBoolean("enabled", true)));
+        if (call.getData().has("enabled")) e.putBoolean("enabled", Boolean.TRUE.equals(call.getBoolean("enabled", true)));
         JSObject labels = call.getObject("labels");
         if (labels != null) {
             for (String key : new String[]{ "done", "snooze", "reminder", "channel" }) {

@@ -258,7 +258,7 @@ object NoteApi {
                 .method(method, body?.toString()?.toRequestBody(JSON))
                 .build()
             (if (plain) plainClient else client).newCall(request).execute().use { res ->
-                val text = res.body?.string().orEmpty()
+                val text = res.body.string()
                 if (!res.isSuccessful) {
                     val message = runCatching { JSONObject(text).optString("error") }.getOrNull()
                     throw ApiError(message?.ifBlank { "Server error " + res.code } ?: ("Server error " + res.code), res.code)
