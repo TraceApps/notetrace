@@ -27,7 +27,7 @@ test('every From setting that worked before still sends', async () => {
     [`NoteTrace <a@ example.com>`, `NoteTrace <${a}>`],
     [`My Notes, Home <${a}>`, `"My Notes, Home" <${a}>`],
     [`Notes @ Home <${a}>`, `"Notes @ Home" <${a}>`],
-    [`Joe's Notes <${a}>`, `"Joe's Notes" <${a}>`],
+    [`Sam's Notes <${a}>`, `"Sam's Notes" <${a}>`],
   ]) assert.deepEqual(await sent(from), [a, header], from);
   assert.deepEqual(await sent('root@localhost'), ['root@localhost', 'root@localhost']);
 });

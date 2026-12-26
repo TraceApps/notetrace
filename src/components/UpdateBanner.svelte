@@ -190,7 +190,7 @@
     top: var(--safe-top, env(safe-area-inset-top, 0px));
     left: calc(var(--sidebar-w, 0px) + 12px);
     right: 12px;
-    z-index: 250;
+    z-index: 190;   /* over the page, under an open note (200): it covered the note's title */
     display: flex; align-items: center; gap: 10px;
     padding: 10px 14px;
     background: color-mix(in srgb, var(--accent) 15%, var(--surface-1));

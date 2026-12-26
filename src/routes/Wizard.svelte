@@ -1,6 +1,6 @@
 <script>
   import { _ } from 'svelte-i18n';
-  import { push, replace } from 'svelte-spa-router';
+  import { replace } from 'svelte-spa-router';
   import { fade, fly } from 'svelte/transition';
   import { cubicOut } from 'svelte/easing';
   import { DB } from '../lib/db.js';
@@ -153,7 +153,7 @@
     if (displayName) DB.setSetting('localUserName', displayName);
     DB.setSetting('setupComplete', true);
     wizardDone = true;
-    setTimeout(() => push('/notes'), 1800);
+    setTimeout(() => replace('/notes'), 1800);   // back leaves the app, not setup again
   }
 </script>
 

@@ -15,7 +15,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ### Changed
 
 - **Switching text to a checklist also removes `•` bullets**, not just `-`, `*`, `+` and numbers.
-- **The web app and server run on current versions of their main components**, including Svelte 5.63, Vite 8, the note editor, the PDF viewer, Express, SQLite, the page router and email. The browsers and Android versions NoteTrace opens in stay the same.
+- **The web app and server run on current versions of their main components**, including Svelte 5.63, Vite 8, the note editor, the PDF viewer, Express, SQLite, the page router, email and single sign-on. The browsers and Android versions NoteTrace opens in stay the same.
 - **The Android and watch apps are built on current tools**: Capacitor 9, newer Android and Wear OS libraries, and a smaller database library that takes about 10 MB off the phone app. They still run on Android 8 and Wear OS 3 and up, and an update keeps your notes and settings.
 - **The Strong password policy catches more easy passwords**, such as one made from your own name, or a date. It applies when someone chooses a new password; existing ones keep working.
 
@@ -24,6 +24,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - **Undoing a deleted item keeps the order you dragged.** The list went back to its earlier order on screen until you reopened the note.
 - **PDFs open on older browsers and Android phones.** Where the browser or Android's web view was a few versions behind, a PDF had no preview picture, couldn't be searched, and the viewer said it couldn't be shown.
 - **The microphone on the Capture a thought bar starts recording right away.** It opened the recorder and waited for a second click on Record.
+- **Back right after first setup no longer reopens the setup screens.**
+- **Update notices no longer cover the title of an open note.** They wait underneath until you close it.
 
 ---
 

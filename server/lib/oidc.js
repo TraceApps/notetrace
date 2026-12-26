@@ -1,7 +1,7 @@
 /**
  * server/lib/oidc.js — OIDC helper layer.
  *
- * Wraps the `openid-client` library with NoteTrace-specific concerns:
+ * NoteTrace's side of sign-in, on top of lib/oidc-client.js (openid-client):
  *   - Discovery cache (1h TTL, lazy)
  *   - PKCE/state/nonce persistence to the existing oauth_state table
  *   - User resolution + auto-link policy + admin claim mapping
@@ -9,30 +9,19 @@
  * Schema is in server/db.js (oidc_providers, user_oidc_links). Client
  * secrets are stored encrypted via server/lib/token-crypto.js.
  */
-import { Issuer, generators, custom } from 'openid-client';
 import { isEnabled as twoStepEnabled, isRequired as twoStepRequired } from './two-step.js';
 import { emailUnconfirmed } from './link-grant.js';
-
-// openid-client v5.7.x defaults outgoing HTTP requests to a 3500ms timeout,
-// which is too tight in practice — first-time Authentik / Keycloak / Authelia
-// callbacks that involve token exchange + userinfo + JWKS fetches can spike
-// past 3s on a slightly cold network without anything actually being wrong.
-// Users see "callback failed" on the first OIDC sign-in attempt; retry
-// succeeds because the discovery cache is warm. Bumping to 10s matches most
-// OAuth client library defaults and gives real network flakiness a chance
-// to recover without silently failing the auth flow. Cross-app fix mirrored
-// from NutriTrace.
-custom.setHttpOptionsDefaults({ timeout: 10000 });
 import crypto from 'crypto';
 import db from '../db.js';
 import { encrypt, decrypt } from './token-crypto.js';
 import { logger } from '../logger.js';
 import { resolveIdTokenAlg } from './oidc-alg.js';
+import { discover, createClient, newAuthChecks } from './oidc-client.js';
 
 const DISCOVERY_TTL_MS = 60 * 60 * 1000;             // 1h
 const STATE_TTL_MS     = 10 * 60 * 1000;             // 10 min — IdP round-trip window
 
-const _discoveryCache = new Map();   // providerId → { issuer, expiresAt }
+const _discoveryCache = new Map();   // providerId → { issuerUrl, metadata, expiresAt }
 
 // ── Provider row helpers ──────────────────────────────────────────────────
 
@@ -88,31 +77,26 @@ export async function getClient(providerId) {
   if (!provider.is_active) throw new Error(`OIDC provider ${providerId} is disabled`);
 
   const cached = _discoveryCache.get(provider.id);
-  let issuer;
-  if (cached && cached.expiresAt > Date.now()) {
-    issuer = cached.issuer;
+  let metadata;
+  if (cached && cached.expiresAt > Date.now() && cached.issuerUrl === provider.issuer_url) {
+    metadata = cached.metadata;
   } else {
-    issuer = await Issuer.discover(provider.issuer_url);
-    _discoveryCache.set(provider.id, { issuer, expiresAt: Date.now() + DISCOVERY_TTL_MS });
+    metadata = await discover(provider.issuer_url);
+    _discoveryCache.set(provider.id, { issuerUrl: provider.issuer_url, metadata, expiresAt: Date.now() + DISCOVERY_TTL_MS });
   }
 
-  const clientSecret = provider.client_secret ? decrypt(provider.client_secret) : undefined;
-  return new issuer.Client({
-    client_id: provider.client_id,
-    client_secret: clientSecret || undefined,
-    redirect_uris: _safeJsonArray(provider.redirect_uris),
-    response_types: _safeJsonArray(provider.response_types),
-    token_endpoint_auth_method: provider.token_endpoint_auth_method,
+  return createClient(metadata, {
+    issuerUrl: provider.issuer_url,
+    clientId: provider.client_id,
+    clientSecret: (provider.client_secret && decrypt(provider.client_secret)) || undefined,
+    authMethod: provider.token_endpoint_auth_method,
     // RS256 (the default) unless the issuer doesn't offer it; see oidc-alg.js.
-    id_token_signed_response_alg: resolveIdTokenAlg(
-      provider.id_token_signed_response_alg,
-      issuer.metadata?.id_token_signing_alg_values_supported,
-    ),
+    idTokenAlg: resolveIdTokenAlg(provider.id_token_signed_response_alg, metadata.id_token_signing_alg_values_supported),
     // Providers are stored with 'none' here, meaning a plain JSON userinfo
-    // response. openid-client reads any value as "expect a signed JWT", so
-    // only pass a real algorithm through.
+    // response. Any value given means "expect a signed JWT", so only pass a
+    // real algorithm through.
     ...(provider.userinfo_signed_response_alg && provider.userinfo_signed_response_alg !== 'none'
-      ? { userinfo_signed_response_alg: provider.userinfo_signed_response_alg } : {}),
+      ? { userinfoAlg: provider.userinfo_signed_response_alg } : {}),
   });
 }
 
@@ -217,15 +201,7 @@ export function appLinkTokenAllowed() {
 
 // ── Auth flow helpers ─────────────────────────────────────────────────────
 
-export function generateAuthChecks() {
-  const codeVerifier = generators.codeVerifier();
-  return {
-    codeVerifier,
-    codeChallenge: generators.codeChallenge(codeVerifier),
-    state: generators.state(),
-    nonce: generators.nonce(),
-  };
-}
+export const generateAuthChecks = newAuthChecks;
 
 // ── User resolution + admin mapping ───────────────────────────────────────
 
