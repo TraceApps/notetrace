@@ -29,3 +29,15 @@ test('on a phone the toolbar sits below the scroller, not over it', () => {
   assert.ok(rule && !/position:\s*(fixed|absolute|sticky)/.test(rule), rule);
   assert.match(rule, /margin-bottom: var\(--kb, 0px\)/);
 });
+
+test('a short dialog scrolls the title and note together, above the action bar', () => {
+  // In a landscape WebView the title and bar alone could exceed the space above the keyboard.
+  const fields = editor.match(/<div class="editor-fields">.*?<\/div>\s*<\/div>\s*\{#if !inline \|\| readOnly\}/s)?.[0] || '';
+  assert.ok(fields.includes('class="editor-top"'));
+  assert.ok(fields.includes('class="editor-scroll"'));
+  assert.ok(!fields.includes('class="editor-bar"'));
+
+  const short = editor.match(/@media \(max-height: 320px\) \{.*?\n  \}/s)?.[0] || '';
+  assert.match(short, /\.editor-panel:not\(\.inline\) \{[^}]*max-height: 100%/);
+  assert.match(short, /\.editor-fields \{[^}]*display: block; overflow-y: auto/);
+});

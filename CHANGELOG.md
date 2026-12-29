@@ -25,6 +25,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
+- **You can scroll through a note above the keyboard in landscape.** On a short screen the title now scrolls with the note, leaving the bottom actions in reach.
 - **Trace answers from an older phone app when the server is set to GPT-4o.** On a server with `AI_MODEL=gpt-4o` or `gpt-4o-mini`, which now go out as GPT-6 Luna, questions that looked something up failed in an app older than 1.2.0.
 - **Export JSON saves your notes.** On a server, the file held only your settings, and Import JSON brought only settings back. It now holds your notes with their checklists, labels and earlier versions, your Trace chat and settings, and Import JSON adds them to any account or to the Android app without a server. Pictures and files aren't in it; Full Backup has those. From the Android app without a server they are in it, and another phone gets them back. **If you kept a JSON export as a backup, make a new one after updating.**
 - **An email address waiting to be confirmed is in the Full Backup.** After a restore, an address someone had just changed and not confirmed yet counted as confirmed. It now waits for confirmation as it did before.

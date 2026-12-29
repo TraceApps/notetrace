@@ -1368,6 +1368,7 @@
           </button>
         </div>
       {/if}
+      <div class="editor-fields">
       <div class="editor-top">
         {#if narrow}
           <button class="icon-btn" on:click={() => close()} aria-label={$_('common.back')}>
@@ -1501,6 +1502,7 @@
             </div>
           </section>
         {/if}
+      </div>
       </div>
 
       {#if !inline || readOnly}
@@ -1907,6 +1909,7 @@
     border-radius: 0; border: none;
     padding-top: var(--safe-top);
   }
+  .editor-fields { display: contents; }
   .editor-top { display: flex; align-items: center; gap: 8px; padding: 22px 20px 4px 32px; }
   .narrow .editor-top { padding: 8px 8px 4px 4px; }
   .title-input {
@@ -1928,6 +1931,15 @@
   .editor-scroll > :global(*) { flex-shrink: 0; }
   .narrow .editor-scroll { padding: 8px 20px calc(36px + var(--safe-bottom) + var(--kb, 0px)); }
   .narrow:has(> .editor-bar) .editor-scroll { padding-bottom: 36px; scroll-padding-bottom: 12px; }
+
+  /* In a short WebView the title and bar alone can be taller than the
+     dialog. Let the title scroll with the note, keeping the bar below it. */
+  @media (max-height: 320px) {
+    .editor-backdrop:not(.inline) { padding-block: var(--safe-top) var(--safe-bottom); }
+    .editor-panel:not(.inline) { max-height: 100%; }
+    .editor-panel:not(.inline) .editor-top { padding-block: 4px 0; }
+    .editor-panel:not(.inline) .editor-fields { display: block; overflow-y: auto; }
+  }
 
   .editor-chips { display: flex; flex-wrap: wrap; gap: 8px; }
   .chip {
