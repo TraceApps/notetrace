@@ -14,3 +14,4 @@ SCOPE.md
 server/*.db*
 server/uploads
 **/two-step.key
+**/session-secret.key

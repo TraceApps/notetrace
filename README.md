@@ -135,7 +135,8 @@ services:
       - ./data/db:/data/db
       - ./data/uploads:/data/uploads
     environment:
-      - JWT_SECRET=change-me-to-a-long-random-string
+      # Optional: your own session secret (openssl rand -base64 48). Unset, NoteTrace makes and keeps one.
+      # - JWT_SECRET=
       - DB_PATH=/data/db/notetrace.db
       - UPLOADS_PATH=/data/uploads
     restart: unless-stopped
@@ -155,7 +156,7 @@ Open `http://localhost:3004` and a first-run wizard walks you through creating a
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `JWT_SECRET` | - | Signing key for auth tokens. Required when user management is on. |
+| `JWT_SECRET` | a generated `session-secret.key` next to the database | Secret that sessions are signed with. A long random string (`openssl rand -base64 48`). |
 | `DB_PATH` | `/data/db/notetrace.db` | SQLite file inside the container. |
 | `UPLOADS_PATH` | `/data/uploads` | Uploaded images and server-side backups. |
 | `PORT` | `3004` | Port the server listens on inside the container. |
