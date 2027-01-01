@@ -26,6 +26,7 @@ import { cleanTaskRepeat, nextDueDate } from './task-rules.js';
 import { linesToItems } from './checklist-lines.js';
 import { drawingText, parseDrawing } from './drawing-meta.js';
 import { localParts } from './task-digest-core.js';
+import { emailSetByAccount } from './link-grant.js';
 
 export const NOTE_KINDS = new Set(['text', 'checklist']);
 export const NOTE_COLORS = new Set(['ember', 'clay', 'amber', 'sand', 'lime', 'moss', 'sage', 'mint', 'sky', 'tide', 'indigo', 'plum', 'orchid', 'rose', 'bark', 'slate']);
@@ -961,9 +962,14 @@ export const addMember = db.transaction((u, noteId, { username, role = 'edit' } 
   if (row.trashed_at) return { status: 400, error: 'Restore the note before sharing it' };
   const who = String(username || '').trim();
   if (!who) return { status: 400, error: 'Username required' };
-  const target = db.prepare(
-    `SELECT id FROM users WHERE username = ? COLLATE NOCASE OR (email IS NOT NULL AND email = ? COLLATE NOCASE)`
-  ).get(who, who);
+  // A username first. Then an email: the account it was given to (an
+  // account can name any address as its own in Profile, so one that only
+  // set it itself counts when it is the only one holding it).
+  let target = db.prepare(`SELECT id FROM users WHERE username = ? COLLATE NOCASE`).get(who);
+  if (!target) {
+    const byEmail = db.prepare(`SELECT * FROM users WHERE email IS NOT NULL AND email = ? COLLATE NOCASE ORDER BY id`).all(who);
+    target = byEmail.find((x) => !emailSetByAccount(x)) || (byEmail.length === 1 ? byEmail[0] : null);
+  }
   if (!target) return { status: 404, error: 'No account with that username or email' };
   if (target.id === u) return { status: 400, error: 'You already own this note' };
   const cleanRole = MEMBER_ROLES.has(role) ? role : 'edit';

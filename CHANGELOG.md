@@ -53,6 +53,23 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
+## [1.2.1] - 2027-01-01
+
+Patch release with security fixes only: problems reported privately for NutriTrace, which shares this code, and one more found while fixing them. Update as soon as you can if your server has single sign-on set up, or runs without a `JWT_SECRET` of its own.
+
+> **Upgrade note.** A server without its own `JWT_SECRET` (unset, or a value copied from an example) makes its own secret the first time it starts and keeps it in `session-secret.key` next to the database, so everyone signs in once more. Keep that file with your data. If your server ran that way, look over User Management once for accounts or admins you don't recognize. If your `RECOVERY_TOKEN` is a value copied from an example, Locked Out? stops working until you set your own. Servers with their own values change nothing. The Android and watch apps need no update for these fixes.
+
+### Security
+
+- **The app's single sign-on link is only shown again to the browser that started the sign-in.** Since 1.2.0 the link back to the Android app was offered a second time to anyone who knew that sign-in's address, so a person who got someone to open a sign-in they had started could end up with that person's session. Servers with single sign-on set up were affected. Thanks @Cosmess for the report.
+- **Sessions are never signed with a value anyone can read.** A server started without `JWT_SECRET`, or with the placeholder from the examples, signed sessions with a public value, so anyone could sign in as an administrator. Such a server now makes its own secret the first time it starts and keeps it in `session-secret.key` next to the database; everyone signs in once more. Keys and tokens it had stored under the public value (single sign-on client secrets and AI keys) are locked again with its own secret at the next start. Servers with their own `JWT_SECRET` were not affected and change nothing. The example values once shown for `RECOVERY_TOKEN` and `TOKEN_ENC_KEY` are treated the same way: a `RECOVERY_TOKEN` copied from an example no longer works for Locked Out? until you set your own. Thanks @furkan-arslan-sec for the report.
+- **Single sign-on never links itself to an account by an email the account set itself.** Confirming a changed email with your password proved the account was yours, not the address, so an account could name someone else's address and receive that person's first single sign-on. The same goes for an account made at first single sign-on with an email the provider didn't mark as verified. To use single sign-on with an email you added or changed yourself, link the provider in Profile > Linked Accounts. An email an account set and confirmed before this update can't be told apart from one it was given, so admins with single sign-on may want to look over the emails in User Management once. Thanks @zachariah-mithani, @abdelrahmanwesamgad, @Cosmess and @danielmarinhom for the reports.
+- **An invite only works while the admin who made it is still an admin.** An invite link kept working for its 7 days after the admin who made it was demoted or removed, so a former admin could come back through a link made earlier, as an admin if the invite said so. Invites from someone who is no longer an admin are refused and removed. A password reset link also stops working once the password is changed another way, and does nothing while password sign-in is turned off. Thanks @danielmarinhom for the report.
+- **Sharing a note by email reaches the account that was given the address.** When two accounts name the same email, a share goes to the one an admin, an invite or single sign-on gave it to, not to one that typed it in itself. A username is matched first.
+- **A Full Backup keeps which emails an account set itself**, so single sign-on doesn't link by one after a restore either.
+
+---
+
 ## [1.2.0] - 2026-12-25
 
 Minor release. Big themes: a demo you can try in the browser, tables and Read Only notes, more ways for Trace to help while you write, two-step sign-in, a public API for adding notes, a watch app that works without a server, an Android app that connects over plain HTTP at home, and a long round of sync, sign-in and security fixes.

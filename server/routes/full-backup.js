@@ -28,6 +28,7 @@ import { keepSessionVersions } from '../lib/session-version.js';
 // Makes user_email_changes, as above.
 import '../lib/link-grant.js';
 import { sealStoredSecrets } from '../lib/secret-settings.js';
+import { relockStored } from '../lib/relock-stored.js';
 
 const router = express.Router();
 router.use(requireAuth);
@@ -348,6 +349,8 @@ function restoreFromZip(zip) {
   logTwoStepAfterRestore();
   // A backup from before TraceApps/cooktrace#92 holds secrets in the clear: stored encrypted.
   try { sealStoredSecrets(db); } catch (e) { logger.warn(`[secrets] not sealed after restore: ${e.message}`); }
+  // A backup from a server that ran on a public secret: locked with this one's own.
+  try { relockStored(db); } catch (e) { logger.warn(`[secrets] not locked again after restore: ${e.message}`); }
   return left;
 }
 
