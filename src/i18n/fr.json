@@ -1,1 +1,19 @@
-{}
+{
+  "nav": {
+    "notes": "Notes",
+    "reminders": "Rappels",
+    "archive": "Archive",
+    "trash": "Corbeille",
+    "labels": "Labels",
+    "settings": "Réglages",
+    "shared": "Partagé avec moi",
+    "search": "Rechercher",
+    "tasks": "Tâches",
+    "shopping": "Liste de courses"
+  },
+  "list": {
+    "layout": "Disposition",
+    "view_options": "Options de vue",
+    "grid_desc": "Cartes côte à côte"
+  }
+}
