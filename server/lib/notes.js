@@ -782,11 +782,13 @@ function _addAttachments(ownerOrU, noteId, list, ts) {
 }
 
 /** Add images to a note (owner or edit member). */
-export const addAttachments = db.transaction((u, noteId, list) => {
+// keepEdited: an import adds a note's files after creating it, and the note
+// keeps the edited date it came with.
+export const addAttachments = db.transaction((u, noteId, list, { keepEdited = false } = {}) => {
   const row = _editableRow(u, noteId);
   if (!row) return null;
   const ts = now();
-  if (_addAttachments(u, noteId, list, ts)) _touch(noteId, ts);
+  if (_addAttachments(u, noteId, list, ts) && !keepEdited) _touch(noteId, ts);
   return getNote(u, noteId);
 });
 

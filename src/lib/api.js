@@ -223,7 +223,7 @@ const _NoteApiHttp = {
   importUploadImage(file)        { return this.uploadImage(file); },
   importUploadFile(file)         { return this.uploadFile(file); },
   importUpdateAttachment(noteId, uuid, patch) { return this.updateAttachment(noteId, uuid, patch); },
-  importAddAttachments(noteId, list) { return this.addAttachments(noteId, list); },
+  importAddAttachments(noteId, list) { return this.post(`/api/notes/${noteId}/attachments`, { attachments: list, import: true }); },
   deleteAttachment(noteId, uuid) { return this.del(`/api/notes/${noteId}/attachments/${encodeURIComponent(uuid)}`); },
   updateAttachment(noteId, uuid, patch) { return this.patch(`/api/notes/${noteId}/attachments/${encodeURIComponent(uuid)}`, patch); },
   getAttachmentDrawing(noteId, uuid) { return this.get(`/api/notes/${noteId}/attachments/${encodeURIComponent(uuid)}/drawing`); },
