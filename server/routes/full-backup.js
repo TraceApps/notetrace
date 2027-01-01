@@ -26,7 +26,10 @@ import { effectiveTimeZone, nextBackupAt, backupFileStamp, newestFirst } from '.
 // Makes the two-step sign-in tables a backup reads and restores (nutritrace#222).
 import { logAfterRestore as logTwoStepAfterRestore } from '../lib/two-step.js';
 import { keepSessionVersions } from '../lib/session-version.js';
+// Makes user_email_changes, as above.
+import '../lib/link-grant.js';
 import { sealStoredSecrets } from '../lib/secret-settings.js';
+import { relockStored } from '../lib/relock-stored.js';
 
 const router = express.Router();
 router.use(requireAuth);
@@ -250,6 +253,9 @@ function dumpDatabase() {
     // are hashes.
     user_two_step:   db.prepare('SELECT * FROM user_two_step').all(),
     user_two_step_recovery: db.prepare('SELECT * FROM user_two_step_recovery').all(),
+    // Emails an account set itself (lib/link-grant.js): single sign-on never
+    // links by one, before a restore or after it.
+    user_email_changes: db.prepare('SELECT * FROM user_email_changes').all(),
   };
 }
 
@@ -377,6 +383,16 @@ function restoreFromZip(zip) {
     for (const r of (data.user_two_step_recovery || []).filter(x => restoredUsers.has(x.user_id))) insRecovery.run({
       id: null, used_at: null, created_at: null, ...r,
     });
+    // Which emails are an account's own word. A backup from before they
+    // were kept has none.
+    db.prepare('DELETE FROM user_email_changes').run();
+    const insEmailChange = db.prepare(`
+      INSERT OR IGNORE INTO user_email_changes (user_id, email, previous_email, changed_at, confirmed_at, confirmed_email)
+      VALUES (@user_id, @email, @previous_email, @changed_at, @confirmed_at, @confirmed_email)
+    `);
+    for (const c of (data.user_email_changes || []).filter(x => restoredUsers.has(x.user_id))) insEmailChange.run({
+      email: null, previous_email: null, changed_at: Date.now(), confirmed_at: null, confirmed_email: null, ...c,
+    });
 
     // OIDC — restore only when target tables exist.
     try {
@@ -449,6 +465,8 @@ function restoreFromZip(zip) {
   logTwoStepAfterRestore();
   // A backup from before TraceApps/cooktrace#92 holds secrets in the clear: stored encrypted.
   try { sealStoredSecrets(db); } catch (e) { logger.warn(`[secrets] not sealed after restore: ${e.message}`); }
+  // A backup from a server that ran on a public secret: locked with this one's own.
+  try { relockStored(db); } catch (e) { logger.warn(`[secrets] not locked again after restore: ${e.message}`); }
 }
 
 // A column a backup's row doesn't have (one added since it was made) gets

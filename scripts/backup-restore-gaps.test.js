@@ -180,3 +180,31 @@ test('a share removed before the backup and made again since leaves the other pe
   await S.restore(filename);
   assert.ok((await pull('reader', cursor)).revoked_notes.includes(note), 'the restore takes the share back on the reader\'s devices');
 });
+
+test('an email not confirmed yet is still unconfirmed after a restore', { skip }, async () => {
+  const u = S.ids.writer;
+  const row = { user_id: u, email: 'new@example.com', previous_email: 'old@example.com', changed_at: 1767225600000 };
+  S.sql((d) => {
+    d.prepare('UPDATE users SET email = ? WHERE id = ?').run(row.email, u);
+    d.prepare('INSERT INTO user_email_changes (user_id, email, previous_email, changed_at) VALUES (@user_id, @email, @previous_email, @changed_at)').run(row);
+  });
+  const filename = await S.backup();
+  const held = () => S.sql((d) => d.prepare('SELECT * FROM user_email_changes').all());
+  S.sql((d) => d.prepare('DELETE FROM user_email_changes').run());
+  await S.restore(filename);
+  // Whether it was confirmed is kept too: here, not yet.
+  const kept = { ...row, confirmed_at: null, confirmed_email: null };
+  assert.deepEqual(held(), [kept]);
+  await S.restore(filename);
+  assert.deepEqual(held(), [kept], 'once');
+  // One it has confirmed comes back confirmed: still the account's own word for its email.
+  S.sql((d) => d.prepare('UPDATE user_email_changes SET confirmed_at = 1767225700000, confirmed_email = email').run());
+  const confirmed = await S.backup();
+  S.sql((d) => d.prepare('DELETE FROM user_email_changes').run());
+  await S.restore(confirmed);
+  assert.deepEqual(held(), [{ ...row, confirmed_at: 1767225700000, confirmed_email: row.email }]);
+  S.sql((d) => d.prepare('UPDATE user_email_changes SET confirmed_at = NULL, confirmed_email = NULL').run());
+  // A backup from before it was kept has none, and still restores.
+  await S.uploadRestore(join(S.dir, 'backups', filename), (data) => { delete data.user_email_changes; });
+  assert.deepEqual(held(), []);
+});
