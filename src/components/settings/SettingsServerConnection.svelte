@@ -35,7 +35,7 @@
   import { logout } from '../../stores/auth.js';
   import {
     checkHealth, checkPagesCanRead, discoverSignIn, passwordSignIn, accountFor, ssoSignInUrl, createSignInOptions,
-    rememberSsoConnect, forgetSsoConnect, ssoConnectResult, keepSsoLogoutHint, leaveServer,
+    rememberSsoConnect, forgetSsoConnect, ssoConnectResult, keepSsoLogoutHint, leaveServer, endServerSession,
   } from '../../lib/server-signin.js';
 
   // Local form state.
@@ -361,6 +361,9 @@
     // If they really want to bail entirely they can hit Disconnect once
     // in server mode.
     const pending = _pendingServerUrl;
+    // The sign-in just made is given up: it ends at the server too, not
+    // waited for (lib/server-signin.js, best effort).
+    endServerSession(pending, getAuthToken());
     mergeStep = null;
     _pendingServerUrl = '';
     _pendingLogoutHint = null;

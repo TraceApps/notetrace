@@ -50,6 +50,15 @@ export async function open() {
   globalThis.addEventListener('note:sync-dropped', e => dropped.push(...(e.detail?.titles || [])));
   let answer = true, sameServer = true;
   const tokens = JSON.parse(process.env.PHONE_TOKENS || '{}');
+  // Each sign-in is a session of its own, as on a real phone: Sign Out ends
+  // the one before it on the server. PHONE_TOKENS_MORE holds the later ones.
+  const more = JSON.parse(process.env.PHONE_TOKENS_MORE || '{}');
+  const used = {};
+  const sessionFor = (server, username) => {
+    const k = `${server} ${username}`;
+    const n = used[k] = (used[k] ?? -1) + 1;
+    return n === 0 ? tokens[server]?.[username] : (more[server]?.[username]?.[n - 1] ?? tokens[server]?.[username]);
+  };
 
   const me = async () => {
     const r = await fetch(platform.apiUrl('/api/auth/me'), { headers: { Authorization: `Bearer ${platform.getAuthToken()}` } });
@@ -90,13 +99,13 @@ export async function open() {
     // made the way the server makes one, as sign-in is rate limited.
     async setupSignIn(username, server = S) {
       platform.setServerUrl(server);
-      platform.setAuthToken(tokens[server][username]);
+      platform.setAuthToken(sessionFor(server, username));
       await platform.forgetServerCookies?.(server);
       platform.setNativeMode('server');
       return signedIn();
     },
     async loginSignIn(username) {
-      platform.setAuthToken(tokens[platform.getServerUrl()]?.[username] ?? tokens[S][username]);
+      platform.setAuthToken(sessionFor(tokens[platform.getServerUrl()] ? platform.getServerUrl() : S, username));
       await platform.forgetServerCookies?.();
       return signedIn();
     },

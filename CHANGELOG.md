@@ -51,6 +51,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 - **Usernames and email addresses are always shown as plain text** on the Forgot Password, Reset Password and Accept Invite pages. One written as HTML could change the page.
 - **Dependency updates:** `glob` 15.0.21, `minimatch` 11.0.33 and `tar` 8.2.4, tools used only while building the app (the server and the Android apps don't include them). `npm audit` reports 0 for the app and the server.
+- **Signing out ends that session on the server too.** Sign Out used to clear the session on your device only, so a copy of it kept working until it ran out. The server now refuses a signed-out session right away, from the web app, the Android app and Disconnect alike.
 
 ---
 

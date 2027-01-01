@@ -7,7 +7,7 @@
 import { Router } from 'express';
 import { wrap } from '../logger.js';
 import { logger } from '../logger.js';
-import { signToken, sessionMaxAge, requireAuth, userMgmtActive } from '../middleware/auth.js';
+import { signToken, sessionMaxAge, requireAuth, userMgmtActive, endRequestSession } from '../middleware/auth.js';
 import {
   listProviders, publicProvider, getProvider, getClient,
   generateAuthChecks, persistState, consumeState,
@@ -352,6 +352,9 @@ function _redirectToLogin(res, returnPath, error, ok) {
  */
 router.post('/logout', wrap(async (req, res) => {
   const raw = req.cookies?.[LOGOUT_COOKIE];
+  // The app asks here first and /api/auth/logout after: by then a browser's
+  // cookie is gone, so the session ends here too (lib/ended-sessions.js).
+  endRequestSession(req);
   res.clearCookie('note_token');
   res.clearCookie(LOGOUT_COOKIE);
 

@@ -24,6 +24,7 @@ const SERVER_SKIP = {
   link_previews: 'a cache that refills itself',
   api_idempotency: 'public API retry answers, kept a day',
   oidc_link_grants: 'a link in flight, good for minutes',
+  ended_sessions: 'which sessions Sign Out ended: throwaway, gone once they would have run out',
 };
 // Left out of the Android local backup on purpose.
 const LOCAL_SKIP = {

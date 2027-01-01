@@ -12,6 +12,7 @@
  *     and sent a note made offline twice;
  *   - a create whose answer was lost was made a second time.
  */
+import { randomUUID } from 'node:crypto';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createHmac } from 'node:crypto';
@@ -61,9 +62,14 @@ async function startServer(name, extraEnv = {}) {
   const secret = `android-sync-${name}-0123456789abcdef`;
   const first = await (await reg('alice')).json();
   srv.tokens.alice = jwt.sign({ id: first.user.id, username: 'alice', role: 'admin', csrf: 'test' }, secret, { expiresIn: '1h' });
+  // The phone gets sessions of its own for each run: Sign Out ends the one it
+  // used on the server, as it does for a real phone, and the web's stay good.
+  srv.people = { alice: { id: first.user.id, role: 'admin' } };
+  srv.phoneTokens = () => Object.fromEntries(Object.entries(srv.people).map(([u, who]) => [u, jwt.sign({ id: who.id, username: u, role: who.role, csrf: 'test', jti: randomUUID() }, secret, { expiresIn: '1h' })]));
   for (const u of ['bob', 'carol']) {
     const made = await (await reg(u, srv.tokens.alice)).json();
     srv.tokens[u] = jwt.sign({ id: made.user.id, username: u, role: 'user', csrf: 'test' }, secret, { expiresIn: '1h' });
+    srv.people[u] = { id: made.user.id, role: 'user' };
   }
   const Database = createRequire(new URL('../server/package.json', import.meta.url))('better-sqlite3');
   srv.q = (sql, ...a) => { const d = new Database(join(dir, `${name}.db`), { readonly: true, fileMustExist: true }); try { return d.prepare(sql).all(...a); } finally { d.close(); } };
@@ -102,7 +108,7 @@ async function phone(name, srv, code, env = {}) {
   const db = join(dir, 'phone-' + name);
   const r = await runNode(['--import', new URL('register.mjs', fixtures).href, '--input-type=module', '-e', prelude + code], {
     cwd: root, timeout: 180_000,
-    env: { ...process.env, NOTE_SERVER: srv.base, PHONE_DB: db, PHONE_JAR: db + '.cookies.json', PHONE_TOKENS: JSON.stringify(tokens()), ...env },
+    env: { ...process.env, NOTE_SERVER: srv.base, PHONE_DB: db, PHONE_JAR: db + '.cookies.json', PHONE_TOKENS: JSON.stringify(tokens()), PHONE_TOKENS_MORE: JSON.stringify(moreTokens()), ...env },
   });
   const line = (r.stdout || '').split('\n').find(l => l.startsWith('RESULT '));
   if (!line) throw new Error(`phone ${name} failed:\n${r.stdout}\n${r.stderr}`);
@@ -113,7 +119,17 @@ let A = null, B = null;
 // Every server's sessions, by address (the same server at localhost too).
 const tokens = () => {
   const out = {};
-  for (const s of servers) { out[s.base] = s.tokens; out[s.base.replace('127.0.0.1', 'localhost')] = s.tokens; }
+  for (const s of servers) { const mine = s.phoneTokens(); out[s.base] = mine; out[s.base.replace('127.0.0.1', 'localhost')] = mine; }
+  return out;
+};
+// Later sign-ins of one run: a few more sessions per person.
+const moreTokens = () => {
+  const out = {};
+  for (const s of servers) {
+    const sets = [s.phoneTokens(), s.phoneTokens(), s.phoneTokens(), s.phoneTokens()];
+    const mine = Object.fromEntries(Object.keys(s.people).map((u) => [u, sets.map((t) => t[u])]));
+    out[s.base] = mine; out[s.base.replace('127.0.0.1', 'localhost')] = mine;
+  }
   return out;
 };
 test.before(async () => {
@@ -533,7 +549,8 @@ test('Clear All Settings on the web resets the phone too; a change made on the p
     const sentBack = p.net.sent.slice(at).filter(e => e.method === 'PUT' && e.url.startsWith('/api/settings')).map(e => e.url);
     // Reset again while another account uses the phone: its copy is made
     // again for that account, and once back the reset still applies.
-    const bobToken = p.platform.getAuthToken();
+    // Bob on the web: a session of its own, since Sign Out ends the phone's.
+    const bobToken = JSON.parse(process.env.PHONE_TOKENS_MORE)[p.S].bob[3];
     await p.logout(); await p.loginSignIn('carol'); await p.sync();
     await p.net.web(p.S + '/api/settings', { method: 'DELETE', headers: { Authorization: 'Bearer ' + bobToken } });
     await p.sleep(1100);

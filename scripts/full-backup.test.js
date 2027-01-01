@@ -12,7 +12,7 @@ import { app, server, serverRequire, skip } from './fixtures/app-and-server.mjs'
 
 // Tables a backup leaves out (scripts/backup-coverage.test.js says why), and
 // search's own copies.
-const LEFT_OUT = /^(sqlite_|notes_fts|oauth_state|password_reset_tokens|notification_log|link_previews|api_idempotency|oidc_link_grants)/;
+const LEFT_OUT = /^(sqlite_|notes_fts|oauth_state|password_reset_tokens|notification_log|link_previews|api_idempotency|oidc_link_grants|ended_sessions)/;
 const dump = (srv) => srv.sql((d) => Object.fromEntries(d.prepare(`SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name`).all()
   .filter((t) => !LEFT_OUT.test(t.name) && !/fts/.test(t.name))
   .map(({ name }) => [name, d.prepare(`SELECT * FROM ${name}`).all()
