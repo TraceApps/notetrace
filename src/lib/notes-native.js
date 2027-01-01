@@ -627,12 +627,14 @@ export const NotesNative = {
 
   // Attachments
 
-  async addAttachments(noteId, list = []) {
+  async addAttachments(noteId, list = [], { keepEdited = false } = {}) {
     noteId = Number(noteId);
     if (!(await _row(noteId))) throw new Error('Note not found');
     const ts = _now();
     if (await _addAttachments(noteId, list, ts)) {
-      await _run(`UPDATE notes SET updated_at = ?, sync_status = 'pending' WHERE id = ?`, [ts, noteId]);
+      // An import's files leave the note's edited date as it came.
+      if (keepEdited) await _run(`UPDATE notes SET sync_status = 'pending' WHERE id = ?`, [noteId]);
+      else await _run(`UPDATE notes SET updated_at = ?, sync_status = 'pending' WHERE id = ?`, [ts, noteId]);
     }
     return _note(noteId);
   },
@@ -644,7 +646,7 @@ export const NotesNative = {
   },
 
   async importAddAttachments(noteId, list = []) {
-    return NotesNative.addAttachments(noteId, list);
+    return NotesNative.addAttachments(noteId, list, { keepEdited: true });
   },
 
   async updateAttachment(noteId, uuid, patch = {}) {

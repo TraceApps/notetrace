@@ -46,6 +46,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - **Settings search finds every setting by its full name, in your language.** Typing "Accent Color" or "Keyboard Shortcuts" found nothing. It also scrolls to more of the settings it finds.
 - **The notes you choose for your watch are the ones it shows.** With the phone connected to a server, the watch could show other notes or none. If yours are wrong, choose them again in Settings > Notes.
 - **Push All sends pictures and files too.** A server that had lost its data got the notes back without their attachments listed.
+- **Imported notes with pictures, files or recordings keep their edited date.** They got the time of the import, so they were listed under that day. Notes you already imported keep the date they have now ([#59](https://github.com/TraceApps/notetrace/issues/59)).
 
 ### Security
 

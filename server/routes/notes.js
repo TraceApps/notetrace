@@ -207,7 +207,7 @@ router.get('/:id/backlinks', wrap((req, res) => {
 
 router.post('/:id/attachments', wrap((req, res) => {
   const list = Array.isArray(req.body?.attachments) ? req.body.attachments : [];
-  const note = Notes.addAttachments(uid(req), idParam(req), list);
+  const note = Notes.addAttachments(uid(req), idParam(req), list, { keepEdited: req.body?.import === true });
   return note ? res.status(201).json(note) : notFound(res);
 }));
 
